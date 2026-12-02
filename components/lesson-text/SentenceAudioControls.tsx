@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useId, useState } from 'react';
-import type { SentenceRecording } from '../../lib/textAuthoringTypes';
+import type { SentenceExplanation, SentenceRecording } from '../../lib/textAuthoringTypes';
 import { RecordingPreview } from '../vocabulary/RecordingPreview';
 
 function sentenceEnds(text: string) {
@@ -13,16 +13,52 @@ function sentenceEnds(text: string) {
   return ends;
 }
 
-export function SentenceAudioControls({ text, recordings, plannedEnds, disabled, audioDisabled, onSave, onGenerate, onRepair, onDirtyChange }: {
+function ExplanationEditor({ index, saved, disabled, onSave, onDirtyChange }: {
+  index: number; saved: string; disabled: boolean;
+  onSave: (sentenceId: string, explanation: string) => Promise<void>;
+  onDirtyChange?: (sentenceId: string, dirty: boolean) => void;
+}) {
+  const sentenceId = `sentence-${index}`;
+  const [value, setValue] = useState(saved);
+  const [persisted, setPersisted] = useState(saved);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    if (value === persisted) { setValue(saved); setPersisted(saved); }
+    // Keep an unsaved draft while workspace queries refetch.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [saved]);
+  const dirty = value !== persisted;
+  useEffect(() => { onDirtyChange?.(sentenceId, dirty); return () => onDirtyChange?.(sentenceId, false); }, [sentenceId, dirty, onDirtyChange]);
+  return <div className="space-y-1">
+    <label htmlFor={`explanation-${sentenceId}`} className="text-xs font-semibold text-slate-600">Explanation for sentence {index + 1} (admin only)</label>
+    <textarea id={`explanation-${sentenceId}`} aria-label={`Explanation for sentence ${index + 1}`} value={value}
+      maxLength={5000} rows={2} disabled={disabled || pending} placeholder="Optional explanation for administrators"
+      onChange={event => setValue(event.target.value)} className="w-full resize-y rounded-md border border-slate-300 px-2 py-1 text-sm" />
+    <button type="button" className="rounded-md border border-slate-300 px-3 py-1 text-xs disabled:opacity-50"
+      disabled={disabled || pending || !dirty} aria-label={`Save explanation for sentence ${index + 1}`}
+      onClick={() => { setError(''); setPending(true); void onSave(sentenceId, value).then(() => setPersisted(value))
+        .catch(e => setError(e instanceof Error ? e.message : 'Unable to save explanation.')).finally(() => setPending(false)); }}>
+      {pending ? 'Saving…' : 'Save explanation'}
+    </button>
+    {error ? <p role="alert" className="text-sm text-rose-700">{error}</p> : null}
+  </div>;
+}
+
+export function SentenceAudioControls({ text, recordings, plannedEnds, explanations, disabled, actionsDisabled, audioDisabled, onSave, onSaveExplanation, onGenerate, onRepair, onDirtyChange, onExplanationDirtyChange }: {
   text: string;
   recordings: SentenceRecording[];
   plannedEnds?: number[];
+  explanations?: SentenceExplanation[];
   audioDisabled?: boolean;
   onSave: (endOffsets: number[]) => Promise<void>;
+  onSaveExplanation?: (sentenceId: string, explanation: string) => Promise<void>;
   disabled: boolean;
+  actionsDisabled?: boolean;
   onGenerate: (endOffsets: number[], sentenceIndex?: number, regenerate?: boolean) => void;
   onRepair?: (sentenceIndex: number) => void;
   onDirtyChange: (dirty: boolean) => void;
+  onExplanationDirtyChange?: (sentenceId: string, dirty: boolean) => void;
 }) {
   const id = useId();
   const initialEnds = plannedEnds ?? (recordings.length
@@ -45,7 +81,7 @@ export function SentenceAudioControls({ text, recordings, plannedEnds, disabled,
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div><h3 className="text-base font-semibold text-slate-900">Sentence audio</h3>
         <p className="mt-1 text-sm text-slate-600">Review {spans.length} {spans.length === 1 ? 'sentence' : 'sentences'}. Each gets a separate recording. Playback reads these recordings in order.</p></div>
-      {dirty ? <button type="button" disabled={disabled} onClick={() => { setEditedEnds(null); setSplitAt(null); }} className={buttonClass}>Reset sentence breaks</button> : null}
+      {dirty ? <button type="button" disabled={disabled || actionsDisabled} onClick={() => { setEditedEnds(null); setSplitAt(null); }} className={buttonClass}>Reset sentence breaks</button> : null}
     </div>
     <p className="text-xs text-slate-500">To split a sentence, place the cursor between words below. Use Join next to combine two sentences. Edit wording in Full text.</p>
     <ol className="max-h-96 divide-y divide-slate-200 overflow-y-auto rounded-md border border-slate-200">
@@ -61,26 +97,28 @@ export function SentenceAudioControls({ text, recordings, plannedEnds, disabled,
             onSelect={event => setSplitAt({ index, offset: span.charStart + event.currentTarget.selectionStart })}
             className="w-full resize-y rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-sm focus-visible:outline-brand-500" />
           <div className="flex flex-wrap gap-2">
-            <button type="button" disabled={disabled || !canSplit} onClick={() => { setEditedEnds([...ends.slice(0, index), offset, ...ends.slice(index)]); setSplitAt(null); }}
+            <button type="button" disabled={disabled || actionsDisabled || !canSplit} onClick={() => { setEditedEnds([...ends.slice(0, index), offset, ...ends.slice(index)]); setSplitAt(null); }}
               aria-label={`Split sentence ${index + 1} at cursor`} className={buttonClass}>Split at cursor</button>
-            {index < spans.length - 1 ? <button type="button" disabled={disabled} onClick={() => { setEditedEnds(ends.filter((_, position) => position !== index)); setSplitAt(null); }}
+            {index < spans.length - 1 ? <button type="button" disabled={disabled || actionsDisabled} onClick={() => { setEditedEnds(ends.filter((_, position) => position !== index)); setSplitAt(null); }}
               aria-label={`Join sentence ${index + 1} with next`} className={buttonClass}>Join next</button> : null}
             {recording?.assetId ? <button type="button" onClick={() => setPreview(preview === recording.assetId ? null : recording.assetId)}
               aria-label={`Listen to sentence ${index + 1}`} className={buttonClass}>{preview === recording.assetId ? 'Close preview' : 'Listen'}</button> : null}
-            {recording?.alignmentIssue && onRepair ? <button type="button" disabled={disabled || dirty || recording.canRepair === false}
+            {recording?.alignmentIssue && onRepair ? <button type="button" disabled={disabled || actionsDisabled || dirty || recording.canRepair === false}
               onClick={() => onRepair(index)} aria-label={`Repair timings for sentence ${index + 1}`} className={buttonClass}>Repair timings</button> : null}
-            <button type="button" disabled={disabled || audioDisabled} onClick={() => onGenerate(ends, index, regenerate)}
+            <button type="button" disabled={disabled || actionsDisabled || audioDisabled} onClick={() => onGenerate(ends, index, regenerate)}
               aria-label={`${regenerate ? 'Regenerate' : 'Generate'} sentence ${index + 1}`} className={buttonClass}>{regenerate ? 'Regenerate sentence' : 'Generate sentence'}</button>
           </div>
           {recording?.requiresRegeneration ? <p className="text-sm text-amber-800">The previous request could not be confirmed. Use Regenerate sentence to make a new request.</p> : null}
           {recording?.alignmentIssue ? <p className="text-sm text-amber-800">{recording.alignmentIssue} {recording.repairError ?? 'The recording is saved. Repair timings keeps the same audio.'}</p> : null}
           {recording?.assetId && preview === recording.assetId ? <RecordingPreview key={recording.assetId} assetId={recording.assetId} word={`sentence ${index + 1}`} /> : null}
+          {onSaveExplanation ? <ExplanationEditor index={index} saved={explanations?.find(item => item.sentenceId === `sentence-${index}` && item.charStart === span.charStart && item.charEnd === span.charEnd)?.explanation ?? ''}
+            disabled={disabled || dirty} onSave={onSaveExplanation} onDirtyChange={onExplanationDirtyChange} /> : null}
         </li>;
       })}
     </ol>
     <div className="flex flex-wrap gap-3">
-    {dirty ? <button type="button" disabled={disabled} onClick={() => { setSaveError(''); void onSave(ends).then(() => setEditedEnds(null)).catch(error => setSaveError(error instanceof Error ? error.message : 'Unable to save sentence breaks.')); }} className={buttonClass}>Save sentence breaks</button> : null}
-    <button type="button" disabled={disabled || audioDisabled || !spans.length} onClick={() => onGenerate(ends)}
+    {dirty ? <button type="button" disabled={disabled || actionsDisabled} onClick={() => { setSaveError(''); void onSave(ends).then(() => setEditedEnds(null)).catch(error => setSaveError(error instanceof Error ? error.message : 'Unable to save sentence breaks.')); }} className={buttonClass}>Save sentence breaks</button> : null}
+    <button type="button" disabled={disabled || actionsDisabled || audioDisabled || !spans.length} onClick={() => onGenerate(ends)}
       className="rounded-md bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">Generate all sentences</button>
     </div>
     {saveError ? <p role="alert" className="text-sm text-rose-700">{saveError}</p> : null}

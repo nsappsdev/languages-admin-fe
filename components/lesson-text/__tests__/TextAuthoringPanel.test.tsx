@@ -34,6 +34,7 @@ function createFakeServer() {
     narration: null as null | { id: string; assetId: string; provider: string; model: string; voiceId: string; createdAt: string },
     alignmentId: null as string | null,
     entries: {} as Record<string, { selected: boolean; translations: { languageCode: string; translation: string }[]; clipAssetId: string | null }>,
+    explanations: {} as Record<string, string>,
   };
 
   const OCCURRENCE_ID = 'occ-1';
@@ -51,6 +52,7 @@ function createFakeServer() {
           narration: state.narration,
           alignmentSummary: state.alignmentId ? { id: state.alignmentId, status: 'OK' } : null,
           audioGenerationConfigured: true,
+          sentenceExplanations: Object.entries(state.explanations).map(([sentenceId, explanation]) => ({ sentenceId, charStart: 0, charEnd: 12, explanation })),
         },
       });
     }
@@ -59,6 +61,13 @@ function createFakeServer() {
       const body = JSON.parse(String(init?.body ?? '{}'));
       state.contentRevision = { id: 'rev-1', text: body.text };
       return jsonResponse(201, { revision: { id: 'rev-1', textId: 'item-1', sequence: 1, text: body.text, textSha256: 'x', sourceLanguage: 'en' }, textVersion: 2 });
+    }
+
+    if (url.includes('/sentences/sentence-0/explanation') && method === 'PUT') {
+      const body = JSON.parse(String(init?.body ?? '{}'));
+      if (body.explanation.trim()) state.explanations[body.sentenceId] = body.explanation.trim();
+      else delete state.explanations[body.sentenceId];
+      return jsonResponse(200, { sentenceId: body.sentenceId, explanation: state.explanations[body.sentenceId] ?? null });
     }
 
     if (url.includes('/narration-jobs') && method === 'POST') {
@@ -180,6 +189,20 @@ describe('TextAuthoringPanel', () => {
     await user.type(text, ' Edited.');
     await waitFor(() => expect(onBusyChange).toHaveBeenLastCalledWith('item-1', true));
     expect(screen.getByRole('button', { name: /show occurrence/i })).toBeDisabled();
+  });
+
+  it('saves an admin explanation against the current sentence and reloads it', async () => {
+    const server = createFakeServer();
+    fetchMock.mockImplementation(((input: RequestInfo | URL, init?: RequestInit) => server.handle(String(input), init)) as typeof fetch);
+    const user = userEvent.setup();
+    const view = render(<TextAuthoringPanel lessonId="lesson-1" textId="item-1" />, { wrapper: createWrapper() });
+    await user.type(await screen.findByRole('textbox', { name: 'Explanation for sentence 1' }), 'Why this sentence matters');
+    await user.click(screen.getByRole('button', { name: 'Save explanation for sentence 1' }));
+    await waitFor(() => expect(server.state.explanations['sentence-0']).toBe('Why this sentence matters'));
+    view.unmount();
+    render(<TextAuthoringPanel lessonId="lesson-1" textId="item-1" />, { wrapper: createWrapper() });
+    expect(await screen.findByRole('textbox', { name: 'Explanation for sentence 1' })).toHaveValue('Why this sentence matters');
+    expect(fetchMock.mock.calls.some(([url, init]) => String(url).includes('/sentences/sentence-0/explanation') && init?.method === 'PUT')).toBe(true);
   });
 
   it('keeps generation disabled when ElevenLabs is not configured', async () => {

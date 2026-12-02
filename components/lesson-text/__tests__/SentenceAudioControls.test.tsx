@@ -44,3 +44,20 @@ it('saves a join without generating audio and preserves an unsuccessful save for
   expect(onSave).toHaveBeenCalledWith([31]);
   expect(onGenerate).not.toHaveBeenCalled();
 });
+
+it('edits one sentence explanation, saves, reloads and clears it', async () => {
+  const onSaveExplanation = jest.fn().mockResolvedValue(undefined);
+  const props = { text: 'Same sentence. Same sentence.', plannedEnds: [15, 29], recordings: [], disabled: false,
+    onSave: jest.fn(), onGenerate: jest.fn(), onDirtyChange: jest.fn(), onSaveExplanation };
+  const { rerender } = render(<SentenceAudioControls {...props} explanations={[{ sentenceId: 'sentence-1', charStart: 15, charEnd: 29, explanation: 'Existing note' }]} />);
+  expect(screen.getByRole('textbox', { name: 'Explanation for sentence 2' })).toHaveValue('Existing note');
+  fireEvent.change(screen.getByRole('textbox', { name: 'Explanation for sentence 1' }), { target: { value: 'New note' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save explanation for sentence 1' }));
+  await waitFor(() => expect(onSaveExplanation).toHaveBeenCalledWith('sentence-0', 'New note'));
+  rerender(<SentenceAudioControls {...props} explanations={[{ sentenceId: 'sentence-0', charStart: 0, charEnd: 14, explanation: 'New note' }, { sentenceId: 'sentence-1', charStart: 15, charEnd: 29, explanation: 'Existing note' }]} />);
+  expect(screen.getByRole('textbox', { name: 'Explanation for sentence 1' })).toHaveValue('New note');
+  expect(screen.getByRole('textbox', { name: 'Explanation for sentence 2' })).toHaveValue('Existing note');
+  fireEvent.change(screen.getByRole('textbox', { name: 'Explanation for sentence 2' }), { target: { value: '' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save explanation for sentence 2' }));
+  await waitFor(() => expect(onSaveExplanation).toHaveBeenCalledWith('sentence-1', ''));
+});
