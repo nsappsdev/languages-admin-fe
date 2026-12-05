@@ -79,6 +79,14 @@ export function useTextAuthoringMutations(lessonId: string, textId: string) {
     onSuccess: invalidateSelectionState,
   });
 
+  const saveSentenceExplanation = useMutation({
+    mutationFn: (input: { contentRevisionId: string; expectedDraftVersion: number; sentenceId: string; explanation: string }) =>
+      request<{ sentenceId: string; explanation: string | null }>(`/admin/lessons/${lessonId}/texts/${textId}/sentences/${input.sentenceId}/explanation`, {
+        method: 'PUT', body: JSON.stringify(input),
+      }),
+    onSuccess: () => { void queryClient.invalidateQueries({ queryKey: ['text-workspace', lessonId, textId] }); },
+  });
+
   const requestNarrationJob = useMutation({
     mutationFn: (input: { contentRevisionId: string; sentenceEndOffsets?: number[]; sentenceIndex?: number; regenerateSentenceIndex?: number; expectedDraftVersion?: number }) =>
       request<{ job: AudioJob; replay: boolean }>(`/admin/lessons/${lessonId}/texts/${textId}/narration-jobs`, {
@@ -135,5 +143,5 @@ export function useTextAuthoringMutations(lessonId: string, textId: string) {
     onSuccess: invalidateSelectionState,
   });
 
-  return { saveSentencePlan, saveContentRevision, requestNarrationJob, requestTimingRepair, setSelection, setTranslations, importVocabulary };
+  return { saveSentencePlan, saveSentenceExplanation, saveContentRevision, requestNarrationJob, requestTimingRepair, setSelection, setTranslations, importVocabulary };
 }

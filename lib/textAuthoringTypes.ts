@@ -50,7 +50,15 @@ export interface TextWorkspaceDetail {
   latestNarrationJobId?: string | null;
   sentenceEndOffsets?: number[];
   sentences?: SentenceRecording[];
+  sentenceExplanations?: SentenceExplanation[];
   activeVocabularyJobId?: string | null;
+}
+
+export interface SentenceExplanation {
+  sentenceId: string;
+  charStart: number;
+  charEnd: number;
+  explanation: string;
 }
 
 export type AudioJobKind = 'GENERATE_NARRATION' | 'EXTRACT_CLIPS' | 'GENERATE_VOCABULARY';
