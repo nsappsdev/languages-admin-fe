@@ -10,9 +10,10 @@ import { VocabularyImport } from './VocabularyImport';
 import { learningOccurrences } from '../../lib/vocabularyImport';
 import { SentenceAudioControls } from './SentenceAudioControls';
 import { VocabularyAudioControls } from './VocabularyAudioControls';
+import { DEFAULT_LESSON_TEXT_LIMIT } from '../../lib/apiTypes';
 
-export function TextAuthoringPanel({ lessonId, textId, onBusyChange }: {
-  lessonId: string; textId: string; onBusyChange?: (textId: string, busy: boolean) => void;
+export function TextAuthoringPanel({ lessonId, textId, textLimit = DEFAULT_LESSON_TEXT_LIMIT, onBusyChange }: {
+  lessonId: string; textId: string; textLimit?: number; onBusyChange?: (textId: string, busy: boolean) => void;
 }) {
   const queries = useQueryClient();
   const workspaceQuery = useTextWorkspace(lessonId, textId);
@@ -82,13 +83,13 @@ export function TextAuthoringPanel({ lessonId, textId, onBusyChange }: {
   return <section aria-label="Text authoring" className="min-w-0 space-y-4">
     <div>
     <details open className="rounded-lg border border-slate-200 p-3">
-      <summary className="cursor-pointer text-sm font-semibold text-slate-800 focus-visible:outline-brand-500">Source text <span className="ml-2 font-normal text-slate-600">{text.length.toLocaleString()} characters</span></summary>
+      <summary className="cursor-pointer text-sm font-semibold text-slate-800 focus-visible:outline-brand-500">Source text <span className="ml-2 font-normal text-slate-600">{text.length.toLocaleString()} / {textLimit.toLocaleString()} characters</span></summary>
       <div className="mt-3">
       <label htmlFor={`text-${textId}`} className="text-sm font-medium text-slate-700">Full text</label>
-      <textarea id={`text-${textId}`} value={text} maxLength={5000} onChange={event => setDraftText(event.target.value)} rows={5} disabled={generating || savingVocabulary || importDirty || phraseDirty || explanationDirty || mutations.saveSentenceExplanation.isPending}
+      <textarea id={`text-${textId}`} value={text} maxLength={textLimit} onChange={event => setDraftText(event.target.value)} rows={5} disabled={generating || savingVocabulary || importDirty || phraseDirty || explanationDirty || mutations.saveSentenceExplanation.isPending}
         className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
       <div className="mt-2 flex flex-wrap items-center gap-3">
-        <button type="button" onClick={() => void run(async () => { await mutations.saveContentRevision.mutateAsync(text); })} disabled={!textDirty || !text.trim() || generating || mutations.saveContentRevision.isPending || savingVocabulary || translationsDirty || importDirty || phraseDirty}
+        <button type="button" onClick={() => void run(async () => { await mutations.saveContentRevision.mutateAsync(text); })} disabled={!textDirty || !text.trim() || text.length > textLimit || generating || mutations.saveContentRevision.isPending || savingVocabulary || translationsDirty || importDirty || phraseDirty}
           className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
           {mutations.saveContentRevision.isPending ? 'Saving…' : 'Save text'}
         </button>

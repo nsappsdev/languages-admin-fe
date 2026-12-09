@@ -3,7 +3,8 @@
 import { useRouter } from 'next/navigation';
 import { FormEvent, useMemo, useState } from 'react';
 import { useApiClient } from '../../../../../hooks/useApiClient';
-import { LessonItem } from '../../../../../lib/apiTypes';
+import { useSettings } from '../../../../../hooks/useSettings';
+import { DEFAULT_LESSON_TEXT_LIMIT, LessonItem } from '../../../../../lib/apiTypes';
 
 type EditableItem = Pick<LessonItem, 'id' | 'lessonId' | 'text' | 'order'> & {
   localId: string;
@@ -32,6 +33,8 @@ const createItem = (order: number): EditableItem => ({
 export default function NewLessonPage() {
   const router = useRouter();
   const { request } = useApiClient();
+  const { data: settings } = useSettings();
+  const textLimit = settings?.settings.maxLessonTextCharacters ?? DEFAULT_LESSON_TEXT_LIMIT;
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [items, setItems] = useState<EditableItem[]>([createItem(0)]);
@@ -89,6 +92,11 @@ export default function NewLessonPage() {
 
     if (hasInvalidItems) {
       setError('Add at least one text before creating the lesson.');
+      setIsSubmitting(false);
+      return;
+    }
+    if (normalizedItems.some(item => item.text.length > textLimit)) {
+      setError(`Each lesson text can contain up to ${textLimit.toLocaleString()} characters.`);
       setIsSubmitting(false);
       return;
     }
@@ -219,7 +227,7 @@ export default function NewLessonPage() {
                     Text
                   </label>
                   <textarea
-                    maxLength={5000}
+                    maxLength={textLimit}
                     id={`lesson-item-text-${item.localId}`}
                     value={item.text}
                     onChange={(e) =>
@@ -231,6 +239,7 @@ export default function NewLessonPage() {
                     className="mt-1 min-h-36 w-full resize-y rounded-lg border border-slate-200 px-3 py-2 text-sm"
                     rows={5}
                   />
+                  <p className="mt-1 text-xs text-slate-500">{item.text.length.toLocaleString()} / {textLimit.toLocaleString()} characters</p>
                 </div>
               </div>
             ))}

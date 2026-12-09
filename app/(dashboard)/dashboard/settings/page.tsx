@@ -1,13 +1,14 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import {
-  AppSettings,
+  DEFAULT_LESSON_TEXT_LIMIT,
+  MAX_LESSON_TEXT_LIMIT,
   REPETITION_OPTIONS,
   ReadingModeSettings,
 } from '../../../../lib/apiTypes';
 import { useSettings } from '../../../../hooks/useSettings';
-import { useSettingsMutations } from '../../../../hooks/useSettingsMutations';
+import { useSettingsMutations, type UpdateSettingsInput } from '../../../../hooks/useSettingsMutations';
 import { ReaderAppearance } from '../../../../components/settings/ReaderAppearance';
 
 const DEFAULT_READING_MODES: ReadingModeSettings[] = [
@@ -36,57 +37,49 @@ const MODE_RULE_LABELS: Record<ReadingModeSettings['id'], string> = {
   deep_learning: 'Repeats unknown words and sentence ranges with multiple unknown words.',
 };
 
+function SettingsSectionSave({ label, values, onSaved, disabled }: {
+  label: string;
+  values: UpdateSettingsInput;
+  onSaved: (values: UpdateSettingsInput) => void;
+  disabled?: boolean;
+}) {
+  const { updateSettings } = useSettingsMutations();
+  const saved = updateSettings.isSuccess && JSON.stringify(updateSettings.variables) === JSON.stringify(values);
+
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      <button
+        type="button"
+        onClick={() => updateSettings.mutate(values, { onSuccess: () => onSaved(values) })}
+        disabled={disabled || updateSettings.isPending}
+        className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-50"
+      >
+        {updateSettings.isPending ? 'Saving…' : label}
+      </button>
+      {saved && <span role="status" className="text-sm text-green-700">Saved.</span>}
+      {updateSettings.error && <span role="alert" className="text-sm text-red-600">{updateSettings.error.message}</span>}
+    </div>
+  );
+}
+
 export default function SettingsPage() {
   const { data, isLoading, isError } = useSettings();
-  const { updateSettings } = useSettingsMutations();
-
-  const [form, setForm] = useState<Partial<AppSettings>>({});
-  const previousSettings = useRef<Partial<AppSettings> | null>(null);
-  const [saved, setSaved] = useState(false);
+  const [draft, setDraft] = useState<UpdateSettingsInput>({});
+  const form = { ...data?.settings, ...draft };
   const pauseMs = form.wordRepetitionPauseMs ?? 800;
   const validPause = Number.isInteger(pauseMs) && pauseMs >= 0 && pauseMs <= 3000;
+  const textLimit = form.maxLessonTextCharacters ?? DEFAULT_LESSON_TEXT_LIMIT;
+  const validTextLimit = Number.isInteger(textLimit) && textLimit >= 1 && textLimit <= MAX_LESSON_TEXT_LIMIT;
 
-  useEffect(() => {
-    if (data?.settings) {
-      const incoming = data.settings;
-      const previous = previousSettings.current;
-      setForm(current => {
-        const next = { ...incoming };
-        // A reader-appearance save refreshes this query too. Keep unrelated edits.
-        for (const key of Object.keys(current) as (keyof AppSettings)[]) {
-          if (previous && JSON.stringify(current[key]) !== JSON.stringify(previous[key])) {
-            Object.assign(next, { [key]: current[key] });
-          }
-        }
-        return next;
-      });
-      previousSettings.current = incoming;
-    }
-  }, [data?.settings]);
-
-  const handleSave = () => {
-    if (!validPause) return;
-    updateSettings.mutate(
-      {
-        readingModes: (form.readingModes ?? DEFAULT_READING_MODES).map((mode) => ({
-          ...mode,
-          displayName: mode.displayName.trim(),
-          order: Number(mode.order),
-        })),
-        wordRepetitionPauseMs: form.wordRepetitionPauseMs ?? 800,
-        updatePolicyEnabled: form.updatePolicyEnabled ?? false,
-        latestAndroidBuildNumber: form.latestAndroidBuildNumber ?? 0,
-        minAndroidBuildNumber: form.minAndroidBuildNumber ?? 0,
-        androidStoreUrl: form.androidStoreUrl ?? '',
-        updateMessage: form.updateMessage?.trim() || 'A newer app version is available.',
-      },
-      {
-        onSuccess: () => {
-          setSaved(true);
-          setTimeout(() => setSaved(false), 2500);
-        },
-      },
-    );
+  const clearSavedDraft = (values: UpdateSettingsInput) => {
+    setDraft(current => {
+      const next = { ...current };
+      for (const key of Object.keys(values) as (keyof UpdateSettingsInput)[]) {
+        // An edit made while the save was running still belongs to the draft.
+        if (Object.is(current[key], draft[key])) delete next[key];
+      }
+      return next;
+    });
   };
 
   if (isLoading) {
@@ -105,9 +98,9 @@ export default function SettingsPage() {
     modeId: ReadingModeSettings['id'],
     updater: (mode: ReadingModeSettings) => ReadingModeSettings,
   ) => {
-    setForm((current) => ({
+    setDraft((current) => ({
       ...current,
-      readingModes: (current.readingModes ?? DEFAULT_READING_MODES).map((mode) =>
+      readingModes: (current.readingModes ?? form.readingModes ?? DEFAULT_READING_MODES).map((mode) =>
         mode.id === modeId ? updater(mode) : mode,
       ),
     }));
@@ -118,11 +111,44 @@ export default function SettingsPage() {
       <div>
         <h2 className="text-lg font-semibold text-slate-900">App Settings</h2>
         <p className="text-sm text-slate-500 mt-1">
-          These settings are applied globally across the mobile app.
+          These settings apply to lesson authoring and the mobile app.
         </p>
       </div>
 
       {data?.settings ? <ReaderAppearance settings={data.settings} /> : null}
+
+      <section className="space-y-4">
+        <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-700">Lesson authoring</h3>
+        <div className="rounded-lg border border-slate-200 bg-white p-4">
+          <label htmlFor="lesson-text-limit" className="text-sm font-medium text-slate-700">
+            Maximum characters per lesson text
+          </label>
+          <p id="lesson-text-limit-help" className="mt-1 text-xs text-slate-500">
+            Applies to each text you create, add, or edit. Enter a whole number from 1 to {MAX_LESSON_TEXT_LIMIT.toLocaleString()}.
+          </p>
+          <input
+            id="lesson-text-limit"
+            type="number"
+            min={1}
+            max={MAX_LESSON_TEXT_LIMIT}
+            step={1}
+            value={Number.isFinite(textLimit) ? textLimit : ''}
+            aria-describedby="lesson-text-limit-help"
+            aria-invalid={!validTextLimit}
+            onChange={(event) => {
+              const maxLessonTextCharacters = event.target.valueAsNumber;
+              setDraft((current) => ({ ...current, maxLessonTextCharacters }));
+            }}
+            className="mt-2 block w-36 rounded-lg border border-slate-300 px-3 py-2 text-sm"
+          />
+        </div>
+        <SettingsSectionSave
+          label="Save lesson authoring"
+          values={{ maxLessonTextCharacters: textLimit }}
+          onSaved={clearSavedDraft}
+          disabled={!validTextLimit}
+        />
+      </section>
 
       <section className="space-y-4">
         <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-700">
@@ -224,7 +250,33 @@ export default function SettingsPage() {
               ) : null}
 
               {mode.id === 'deep_learning' ? (
-                <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                <div className="mt-4 grid gap-3 border-t border-slate-200 pt-4 sm:grid-cols-2">
+                  <label className="space-y-1">
+                    <span className="block text-xs font-medium text-slate-500">Playback order</span>
+                    <select
+                      value={mode.playbackOrder ?? 'word_practice_first'}
+                      onChange={(event) => {
+                        const playbackOrder = event.target.value === 'sentence_first' ? 'sentence_first' : 'word_practice_first';
+                        updateReadingMode(mode.id, (current) => ({ ...current, playbackOrder }));
+                      }}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                    >
+                      <option value="word_practice_first">Word practice first</option>
+                      <option value="sentence_first">Sentence first</option>
+                    </select>
+                  </label>
+                  <label className="flex items-center gap-2 text-sm font-medium text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={mode.repeatSentenceAfterWordPractice ?? true}
+                      onChange={(event) => {
+                        const repeatSentenceAfterWordPractice = event.target.checked;
+                        updateReadingMode(mode.id, (current) => ({ ...current, repeatSentenceAfterWordPractice }));
+                      }}
+                      className="h-4 w-4 accent-brand-600"
+                    />
+                    Repeat the sentence after word practice
+                  </label>
                   <label className="space-y-1">
                     <span className="block text-xs font-medium text-slate-500">
                       Repeat sentence when unknown words reach
@@ -261,11 +313,24 @@ export default function SettingsPage() {
                       className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                     />
                   </label>
+                  <p className="text-xs text-slate-500 sm:col-span-2">
+                    Playback order and the sentence replay toggle are saved for a future mobile app update.
+                  </p>
                 </div>
               ) : null}
             </div>
           ))}
         </div>
+        <SettingsSectionSave
+          label="Save reading modes"
+          values={{
+            readingModes: (form.readingModes ?? DEFAULT_READING_MODES).map((mode) => ({
+              ...mode,
+              displayName: mode.displayName.trim(),
+            })),
+          }}
+          onSaved={clearSavedDraft}
+        />
       </section>
 
       <section className="space-y-4">
@@ -292,8 +357,7 @@ export default function SettingsPage() {
                 step={50}
                 value={Number.isFinite(pauseMs) ? pauseMs : ''}
                 onChange={(event) => {
-                  setSaved(false);
-                  setForm((current) => ({
+                  setDraft((current) => ({
                     ...current,
                     wordRepetitionPauseMs: event.target.value === '' ? NaN : Number(event.target.value),
                   }));
@@ -308,9 +372,15 @@ export default function SettingsPage() {
           <p id="repetition-pause-help" className="mt-2 text-xs text-slate-500">0 ms joins repetitions directly. 1000 ms is one second. Repetition counts are controlled by each reading mode above.</p>
           {!validPause && <p role="alert" className="mt-2 text-sm text-red-600">Enter a whole number from 0 to 3000 milliseconds.</p>}
           <button type="button" className="mt-3 text-sm font-medium text-brand-700" onClick={() => {
-            setSaved(false); setForm(current => ({ ...current, wordRepetitionPauseMs: 400 }));
+            setDraft(current => ({ ...current, wordRepetitionPauseMs: 400 }));
           }}>Use 400 ms</button>
         </div>
+        <SettingsSectionSave
+          label="Save word repetition timing"
+          values={{ wordRepetitionPauseMs: pauseMs }}
+          onSaved={clearSavedDraft}
+          disabled={!validPause}
+        />
       </section>
 
       <section className="space-y-4">
@@ -328,7 +398,7 @@ export default function SettingsPage() {
             type="checkbox"
             checked={form.updatePolicyEnabled ?? false}
             onChange={(event) =>
-              setForm((current) => ({
+              setDraft((current) => ({
                 ...current,
                 updatePolicyEnabled: event.target.checked,
               }))
@@ -348,7 +418,7 @@ export default function SettingsPage() {
                 min={0}
                 value={form.latestAndroidBuildNumber ?? 0}
                 onChange={(event) =>
-                  setForm((current) => ({
+                  setDraft((current) => ({
                     ...current,
                     latestAndroidBuildNumber: Number(event.target.value),
                   }))
@@ -363,7 +433,7 @@ export default function SettingsPage() {
                 min={0}
                 value={form.minAndroidBuildNumber ?? 0}
                 onChange={(event) =>
-                  setForm((current) => ({
+                  setDraft((current) => ({
                     ...current,
                     minAndroidBuildNumber: Number(event.target.value),
                   }))
@@ -377,7 +447,7 @@ export default function SettingsPage() {
             <input
               value={form.androidStoreUrl ?? ''}
               onChange={(event) =>
-                setForm((current) => ({
+                setDraft((current) => ({
                   ...current,
                   androidStoreUrl: event.target.value,
                 }))
@@ -392,7 +462,7 @@ export default function SettingsPage() {
           <textarea
             value={form.updateMessage ?? 'A newer app version is available.'}
             onChange={(event) =>
-              setForm((current) => ({
+              setDraft((current) => ({
                 ...current,
                 updateMessage: event.target.value,
               }))
@@ -401,22 +471,18 @@ export default function SettingsPage() {
             className="w-full resize-y rounded-lg border border-slate-300 px-3 py-2 text-sm"
           />
         </label>
+        <SettingsSectionSave
+          label="Save app update policy"
+          values={{
+            updatePolicyEnabled: form.updatePolicyEnabled ?? false,
+            latestAndroidBuildNumber: form.latestAndroidBuildNumber ?? 0,
+            minAndroidBuildNumber: form.minAndroidBuildNumber ?? 0,
+            androidStoreUrl: form.androidStoreUrl ?? '',
+            updateMessage: form.updateMessage?.trim() || 'A newer app version is available.',
+          }}
+          onSaved={clearSavedDraft}
+        />
       </section>
-
-      {/* Save */}
-      <div className="flex items-center gap-4">
-        <button
-          onClick={handleSave}
-          disabled={updateSettings.isPending || !validPause}
-          className="rounded-lg bg-brand-600 px-5 py-2 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-50"
-        >
-          {updateSettings.isPending ? 'Saving…' : 'Save settings'}
-        </button>
-        {saved && <span className="text-sm text-green-600">Settings saved.</span>}
-        {updateSettings.isError && (
-          <span className="text-sm text-red-500">Failed to save. Try again.</span>
-        )}
-      </div>
     </div>
   );
 }

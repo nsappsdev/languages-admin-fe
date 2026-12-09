@@ -12,6 +12,7 @@ jest.mock('next/navigation', () => ({ useParams: () => ({ lessonId: 'lesson-1' }
 jest.mock('../../../../../hooks/useLesson', () => ({ useLesson: () => ({ data: { lesson }, isLoading: false }) }));
 jest.mock('../../../../../hooks/useLessonMutations', () => ({ useLessonMutations: () => ({ updateLesson: { mutateAsync: update, isPending: false }, createItem: { isPending: false } }) }));
 jest.mock('../../../../../hooks/useApiClient', () => ({ ...jest.requireActual('../../../../../hooks/useApiClient'), useApiClient: () => ({ request }) }));
+jest.mock('../../../../../hooks/useSettings', () => ({ useSettings: () => ({ data: { settings: { maxLessonTextCharacters: 6000 } } }) }));
 jest.mock('../../../../../components/lesson-text/TextAuthoringPanel', () => ({ TextAuthoringPanel: ({ onBusyChange }: { onBusyChange: (id: string, busy: boolean) => void }) => <button onClick={() => onBusyChange('text-1', true)}>Make unsaved text edit</button> }));
 function setup() { return render(<QueryClientProvider client={new QueryClient()}><LessonDetailPage /></QueryClientProvider>); }
 beforeEach(() => { request.mockReset(); update.mockReset(); update.mockResolvedValue({}); lesson.currentPublicationId = null; });
