@@ -4,10 +4,12 @@ import { useCallback, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useLesson } from '../../../../../hooks/useLesson';
 import { useLessonMutations } from '../../../../../hooks/useLessonMutations';
+import { useSettings } from '../../../../../hooks/useSettings';
 import { ApiError, useApiClient } from '../../../../../hooks/useApiClient';
 import { TextAuthoringPanel } from '../../../../../components/lesson-text/TextAuthoringPanel';
 import { TextReadiness } from '../../../../../lib/textAuthoringTypes';
 import { DeleteLessonButton } from '../../../../../components/lessons/DeleteLessonButton';
+import { DEFAULT_LESSON_TEXT_LIMIT } from '../../../../../lib/apiTypes';
 
 interface TextError { textId: string; order: number; readiness?: TextReadiness; message?: string }
 const secondary = 'rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 disabled:opacity-40';
@@ -18,6 +20,8 @@ export default function LessonDetailPage() {
   const { request } = useApiClient();
   const queries = useQueryClient();
   const { updateLesson, createItem } = useLessonMutations();
+  const { data: settings } = useSettings();
+  const textLimit = settings?.settings.maxLessonTextCharacters ?? DEFAULT_LESSON_TEXT_LIMIT;
   const lesson = data?.lesson;
   const [title, setTitle] = useState<string | null>(null);
   const [description, setDescription] = useState<string | null>(null);
@@ -111,12 +115,13 @@ export default function LessonDetailPage() {
             </div>
           </div>
           {issue ? <p role="alert" className="text-sm text-rose-700">{issue.message ?? 'Complete the readiness steps below, then publish again.'}</p> : null}
-          <div id={`text-editor-${item.id}`} hidden={!isOpen}><TextAuthoringPanel lessonId={lessonId} textId={item.id} onBusyChange={onBusyChange} /></div>
+          <div id={`text-editor-${item.id}`} hidden={!isOpen}><TextAuthoringPanel lessonId={lessonId} textId={item.id} textLimit={textLimit} onBusyChange={onBusyChange} /></div>
         </article>;
       })}
       {adding ? <section className="space-y-3 rounded-xl border border-dashed border-slate-300 p-4">
-        <label htmlFor="new-text" className="text-sm font-medium">New text</label><textarea id="new-text" value={newText} onChange={e => setNewText(e.target.value)} maxLength={5000} rows={5} className="w-full rounded-lg border border-slate-300 p-3" />
-        <button type="button" className={secondary} disabled={!newText.trim() || pending} onClick={() => void run(async () => { await createItem.mutateAsync({ lessonId, text: newText }); setNewText(''); setAdding(false); })}>Add text</button>
+        <label htmlFor="new-text" className="text-sm font-medium">New text</label><textarea id="new-text" value={newText} onChange={e => setNewText(e.target.value)} maxLength={textLimit} rows={5} className="w-full rounded-lg border border-slate-300 p-3" />
+        <p className="text-xs text-slate-500">{newText.length.toLocaleString()} / {textLimit.toLocaleString()} characters</p>
+        <button type="button" className={secondary} disabled={!newText.trim() || newText.length > textLimit || pending} onClick={() => void run(async () => { await createItem.mutateAsync({ lessonId, text: newText }); setNewText(''); setAdding(false); })}>Add text</button>
         <button type="button" className="ml-3 text-xs text-slate-500" onClick={() => { setAdding(false); setNewText(''); }}>Cancel</button>
       </section> : <button type="button" className={secondary} onClick={() => setAdding(true)}>+ Add text</button>}
       {lesson.currentPublicationId ? <div className="border-t border-slate-200 pt-4"><button type="button" className="text-xs text-slate-500 underline" onClick={() => void run(async () => {

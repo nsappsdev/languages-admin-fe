@@ -4,7 +4,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AppSettings } from '../lib/apiTypes';
 import { useApiClient } from './useApiClient';
 
-type UpdateSettingsInput = Partial<
+export type UpdateSettingsInput = Partial<
   Pick<
     AppSettings,
     | 'readingModes'
@@ -17,6 +17,7 @@ type UpdateSettingsInput = Partial<
     | 'translationLetterSpacingMin'
     | 'translationLetterSpacingMax'
     | 'wordRepetitionPauseMs'
+    | 'maxLessonTextCharacters'
     | 'updatePolicyEnabled'
     | 'latestAndroidBuildNumber'
     | 'minAndroidBuildNumber'
@@ -38,8 +39,11 @@ export const useSettingsMutations = () => {
         method: 'PATCH',
         body: JSON.stringify(data),
       }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['settings'] });
+    onSuccess: (saved) => {
+      queryClient.setQueryData<{ settings: AppSettings }>(['settings'], (current) =>
+        current && current.settings.updatedAt > saved.settings.updatedAt ? current : saved,
+      );
+      return queryClient.invalidateQueries({ queryKey: ['settings'] });
     },
   });
 
