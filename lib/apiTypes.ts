@@ -41,10 +41,8 @@ export interface LearnerProgressSummaryResponse {
   lessonSummaries: LearnerLessonProgressSummary[];
 }
 
-export const REPETITION_OPTIONS = [3, 5, 20] as const;
 export const DEFAULT_LESSON_TEXT_LIMIT = 5000;
 export const MAX_LESSON_TEXT_LIMIT = 20_000;
-export type RepetitionOption = (typeof REPETITION_OPTIONS)[number];
 export type ReadingModeId = 'introduction' | 'teaching' | 'deep_learning';
 
 export interface ReadingModeSettings {
@@ -52,6 +50,7 @@ export interface ReadingModeSettings {
   enabled: boolean;
   displayName: string;
   order: number;
+  unknownWordEffectTypeId?: string;
   unknownWordRepetitions?: number;
   repeatSentenceWhenUnknownCountAtLeast?: number;
   sentenceRepetitions?: number;
