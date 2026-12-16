@@ -1,27 +1,25 @@
 'use client';
 
 import { useState } from 'react';
+import { hashKey } from '@tanstack/react-query';
 import {
   DEFAULT_LESSON_TEXT_LIMIT,
   MAX_LESSON_TEXT_LIMIT,
-  REPETITION_OPTIONS,
   ReadingModeSettings,
 } from '../../../../lib/apiTypes';
 import { useSettings } from '../../../../hooks/useSettings';
+import { useEffectTypes } from '../../../../hooks/useEffectTypes';
 import { useSettingsMutations, type UpdateSettingsInput } from '../../../../hooks/useSettingsMutations';
 import { ReaderAppearance } from '../../../../components/settings/ReaderAppearance';
 
+// Released mobile builds use deep_learning for tap-to-read and teaching for drills.
+const DEEP_LEARNING_MODE_ID = 'teaching';
+const READ_MODE_ID = 'deep_learning';
 const DEFAULT_READING_MODES: ReadingModeSettings[] = [
-  { id: 'introduction', enabled: true, displayName: 'Introduction', order: 0 },
+  { id: 'introduction', enabled: true, displayName: 'Listen', order: 0 },
+  { id: READ_MODE_ID, enabled: true, displayName: 'Read', order: 1 },
   {
-    id: 'teaching',
-    enabled: true,
-    displayName: 'Teaching',
-    order: 1,
-    unknownWordRepetitions: 5,
-  },
-  {
-    id: 'deep_learning',
+    id: DEEP_LEARNING_MODE_ID,
     enabled: true,
     displayName: 'Deep Learning',
     order: 2,
@@ -31,11 +29,9 @@ const DEFAULT_READING_MODES: ReadingModeSettings[] = [
   },
 ];
 
-const MODE_RULE_LABELS: Record<ReadingModeSettings['id'], string> = {
-  introduction: 'Plays the full lesson narration normally.',
-  teaching: 'Repeats selected learning words from the same narration.',
-  deep_learning: 'Repeats unknown words and sentence ranges with multiple unknown words.',
-};
+function unknownWordEffectId(mode: ReadingModeSettings) {
+  return mode.unknownWordEffectTypeId ?? (mode.id === 'introduction' ? 'color_change' : 'heartbeat');
+}
 
 function SettingsSectionSave({ label, values, onSaved, disabled }: {
   label: string;
@@ -44,7 +40,8 @@ function SettingsSectionSave({ label, values, onSaved, disabled }: {
   disabled?: boolean;
 }) {
   const { updateSettings } = useSettingsMutations();
-  const saved = updateSettings.isSuccess && JSON.stringify(updateSettings.variables) === JSON.stringify(values);
+  // PostgreSQL can return the keys of a saved reading mode in a different order.
+  const saved = updateSettings.isSuccess && hashKey([updateSettings.variables]) === hashKey([values]);
 
   return (
     <div className="flex flex-wrap items-center gap-3">
@@ -64,6 +61,7 @@ function SettingsSectionSave({ label, values, onSaved, disabled }: {
 
 export default function SettingsPage() {
   const { data, isLoading, isError } = useSettings();
+  const effectTypes = useEffectTypes();
   const [draft, setDraft] = useState<UpdateSettingsInput>({});
   const form = { ...data?.settings, ...draft };
   const pauseMs = form.wordRepetitionPauseMs ?? 800;
@@ -93,6 +91,8 @@ export default function SettingsPage() {
   const readingModes = [...(form.readingModes ?? DEFAULT_READING_MODES)].sort(
     (left, right) => left.order - right.order,
   );
+  const wordCount = readingModes.find(mode => mode.id === DEEP_LEARNING_MODE_ID)?.unknownWordRepetitions;
+  const validWordCount = wordCount !== undefined && Number.isInteger(wordCount) && wordCount >= 1 && wordCount <= 20;
 
   const updateReadingMode = (
     modeId: ReadingModeSettings['id'],
@@ -108,12 +108,7 @@ export default function SettingsPage() {
 
   return (
     <div className="max-w-4xl space-y-8">
-      <div>
-        <h2 className="text-lg font-semibold text-slate-900">App Settings</h2>
-        <p className="text-sm text-slate-500 mt-1">
-          These settings apply to lesson authoring and the mobile app.
-        </p>
-      </div>
+      <h2 className="text-lg font-semibold text-slate-900">App Settings</h2>
 
       {data?.settings ? <ReaderAppearance settings={data.settings} /> : null}
 
@@ -154,25 +149,36 @@ export default function SettingsPage() {
         <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-700">
           Reading modes
         </h3>
+        {effectTypes.isError && (
+          <p role="alert" className="text-sm text-red-600">
+            Unable to load effect types.{' '}
+            <button type="button" onClick={() => void effectTypes.refetch()} className="underline">Try again</button>
+          </p>
+        )}
         <div className="space-y-3">
           {readingModes.map((mode) => (
-            <div key={mode.id} className="rounded-lg border border-slate-200 bg-white p-4">
-              <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_120px_96px]">
-                <label className="space-y-1">
-                  <span className="block text-xs font-medium text-slate-500">Display name</span>
-                  <input
-                    value={mode.displayName}
-                    onChange={(event) =>
-                      updateReadingMode(mode.id, (current) => ({
-                        ...current,
-                        displayName: event.target.value,
-                      }))
-                    }
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                  />
-                </label>
-                <label className="space-y-1">
-                  <span className="block text-xs font-medium text-slate-500">Order</span>
+            <div
+              key={mode.id}
+              role="group"
+              aria-label={mode.displayName || mode.id}
+              className="grid grid-cols-1 items-start gap-x-5 gap-y-4 rounded-lg border border-slate-200 bg-white p-4 sm:grid-cols-2"
+            >
+              <label className="space-y-1">
+                <span className="block text-xs font-medium text-slate-600">Display name</span>
+                <input
+                  value={mode.displayName}
+                  onChange={(event) =>
+                    updateReadingMode(mode.id, (current) => ({
+                      ...current,
+                      displayName: event.target.value,
+                    }))
+                  }
+                  className="h-10 w-full rounded-lg border border-slate-300 px-3 text-sm"
+                />
+              </label>
+              <div className="flex items-end gap-5">
+                <label className="min-w-0 flex-1 space-y-1">
+                  <span className="block text-xs font-medium text-slate-600">Order</span>
                   <input
                     type="number"
                     min={0}
@@ -183,10 +189,10 @@ export default function SettingsPage() {
                         order: Number(event.target.value),
                       }))
                     }
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    className="h-10 w-full rounded-lg border border-slate-300 px-3 text-sm"
                   />
                 </label>
-                <label className="flex items-center gap-2 pt-5 text-sm font-medium text-slate-700">
+                <label className="flex h-10 cursor-pointer items-center gap-2 text-sm font-medium text-slate-700">
                   <input
                     type="checkbox"
                     checked={mode.enabled}
@@ -201,71 +207,63 @@ export default function SettingsPage() {
                   Enabled
                 </label>
               </div>
-              <p className="mt-2 text-xs text-slate-500">{MODE_RULE_LABELS[mode.id]}</p>
+              {mode.id !== READ_MODE_ID && (
+                <label className={mode.id === DEEP_LEARNING_MODE_ID ? 'space-y-1' : 'space-y-1 sm:col-span-2'}>
+                  <span className="block text-xs font-medium text-slate-600">Unknown-word effect</span>
+                  <select
+                    aria-label={`Unknown-word effect for ${mode.displayName || mode.id}`}
+                    value={effectTypes.data ? unknownWordEffectId(mode) : ''}
+                    disabled={!effectTypes.data}
+                    onChange={event => {
+                      const unknownWordEffectTypeId = event.target.value;
+                      updateReadingMode(mode.id, current => ({ ...current, unknownWordEffectTypeId }));
+                    }}
+                    className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm disabled:text-slate-500"
+                  >
+                    {!effectTypes.data && <option value="">{effectTypes.isError ? 'Effect types unavailable' : 'Loading effect types…'}</option>}
+                    {effectTypes.data?.effectTypes.map(effect => <option key={effect.id} value={effect.id}>{effect.name}</option>)}
+                  </select>
+                </label>
+              )}
 
-              {mode.id !== 'introduction' ? (
-                <div className="mt-4 grid gap-3 lg:grid-cols-[1fr_160px]">
-                  <div className="space-y-2">
-                    <p className="text-xs font-medium text-slate-500">Unknown word repetitions</p>
-                    <div className="flex flex-wrap gap-2">
-                      {REPETITION_OPTIONS.map((count) => (
-                        <button
-                          key={count}
-                          type="button"
-                          onClick={() =>
-                            updateReadingMode(mode.id, (current) => ({
-                              ...current,
-                              unknownWordRepetitions: count,
-                            }))
-                          }
-                          className={[
-                            'rounded-md border px-3 py-2 text-xs font-semibold',
-                            mode.unknownWordRepetitions === count
-                              ? 'border-brand-600 bg-brand-50 text-brand-700'
-                              : 'border-slate-200 text-slate-600',
-                          ].join(' ')}
-                        >
-                          {count}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
+              {mode.id === DEEP_LEARNING_MODE_ID && (
+                <>
                   <label className="space-y-1">
-                    <span className="block text-xs font-medium text-slate-500">Custom</span>
+                    <span className="block text-xs font-medium text-slate-600">Unknown word repetitions</span>
                     <input
                       type="number"
                       min={1}
                       max={20}
-                      value={mode.unknownWordRepetitions ?? 5}
-                      onChange={(event) =>
-                        updateReadingMode(mode.id, (current) => ({
-                          ...current,
-                          unknownWordRepetitions: Number(event.target.value),
-                        }))
-                      }
-                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                      aria-invalid={!validWordCount}
+                      aria-describedby={!validWordCount ? 'word-count-error' : undefined}
+                      value={mode.unknownWordRepetitions ?? ''}
+                      onChange={event => {
+                        const unknownWordRepetitions = event.target.value === '' ? undefined : event.target.valueAsNumber;
+                        updateReadingMode(mode.id, current => ({ ...current, unknownWordRepetitions }));
+                      }}
+                      className="h-10 w-full rounded-lg border border-slate-300 px-3 text-sm"
                     />
+                    {!validWordCount && (
+                      <span id="word-count-error" role="alert" className="block text-xs text-red-600">
+                        Enter a whole number from 1 to 20.
+                      </span>
+                    )}
                   </label>
-                </div>
-              ) : null}
-
-              {mode.id === 'deep_learning' ? (
-                <div className="mt-4 grid gap-3 border-t border-slate-200 pt-4 sm:grid-cols-2">
                   <label className="space-y-1">
-                    <span className="block text-xs font-medium text-slate-500">Playback order</span>
+                    <span className="block text-xs font-medium text-slate-600">Playback order</span>
                     <select
                       value={mode.playbackOrder ?? 'word_practice_first'}
                       onChange={(event) => {
                         const playbackOrder = event.target.value === 'sentence_first' ? 'sentence_first' : 'word_practice_first';
                         updateReadingMode(mode.id, (current) => ({ ...current, playbackOrder }));
                       }}
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                      className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm"
                     >
                       <option value="word_practice_first">Word practice first</option>
                       <option value="sentence_first">Sentence first</option>
                     </select>
                   </label>
-                  <label className="flex items-center gap-2 text-sm font-medium text-slate-700">
+                  <label className="flex min-h-10 cursor-pointer items-center gap-2 self-end text-sm font-medium text-slate-700">
                     <input
                       type="checkbox"
                       checked={mode.repeatSentenceAfterWordPractice ?? true}
@@ -273,13 +271,13 @@ export default function SettingsPage() {
                         const repeatSentenceAfterWordPractice = event.target.checked;
                         updateReadingMode(mode.id, (current) => ({ ...current, repeatSentenceAfterWordPractice }));
                       }}
-                      className="h-4 w-4 accent-brand-600"
+                      className="h-4 w-4 shrink-0 accent-brand-600"
                     />
                     Repeat the sentence after word practice
                   </label>
                   <label className="space-y-1">
-                    <span className="block text-xs font-medium text-slate-500">
-                      Repeat sentence when unknown words reach
+                    <span className="block text-xs font-medium text-slate-600">
+                      Minimum unknown words for replay
                     </span>
                     <input
                       type="number"
@@ -292,11 +290,11 @@ export default function SettingsPage() {
                           repeatSentenceWhenUnknownCountAtLeast: Number(event.target.value),
                         }))
                       }
-                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                      className="h-10 w-full rounded-lg border border-slate-300 px-3 text-sm"
                     />
                   </label>
                   <label className="space-y-1">
-                    <span className="block text-xs font-medium text-slate-500">
+                    <span className="block text-xs font-medium text-slate-600">
                       Sentence repetitions
                     </span>
                     <input
@@ -310,23 +308,22 @@ export default function SettingsPage() {
                           sentenceRepetitions: Number(event.target.value),
                         }))
                       }
-                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                      className="h-10 w-full rounded-lg border border-slate-300 px-3 text-sm"
                     />
                   </label>
-                  <p className="text-xs text-slate-500 sm:col-span-2">
-                    Playback order and the sentence replay toggle are saved for a future mobile app update.
-                  </p>
-                </div>
-              ) : null}
+                </>
+              )}
             </div>
           ))}
         </div>
         <SettingsSectionSave
           label="Save reading modes"
+          disabled={!validWordCount}
           values={{
             readingModes: (form.readingModes ?? DEFAULT_READING_MODES).map((mode) => ({
               ...mode,
               displayName: mode.displayName.trim(),
+              ...(mode.id !== READ_MODE_ID && effectTypes.data && { unknownWordEffectTypeId: unknownWordEffectId(mode) }),
             })),
           }}
           onSaved={clearSavedDraft}
@@ -343,8 +340,7 @@ export default function SettingsPage() {
               Pause between repeated words (milliseconds)
             </span>
             <span className="block text-xs text-slate-500">
-              Controls the quiet gap between repetitions in Practice and Deep learning, including quiet clip edges.
-              Save, then reopen the lesson to apply it. 400 ms is a good starting point for a flowing rhythm.
+              Controls the pause between unknown-word repeats in Deep Learning. Reopen the lesson after saving.
             </span>
             <div className="mt-2 flex items-center gap-3">
               <input
@@ -369,7 +365,7 @@ export default function SettingsPage() {
               </span>
             </div>
           </label>
-          <p id="repetition-pause-help" className="mt-2 text-xs text-slate-500">0 ms joins repetitions directly. 1000 ms is one second. Repetition counts are controlled by each reading mode above.</p>
+          <p id="repetition-pause-help" className="mt-2 text-xs text-slate-500">0 ms joins repetitions directly. 1000 ms is one second.</p>
           {!validPause && <p role="alert" className="mt-2 text-sm text-red-600">Enter a whole number from 0 to 3000 milliseconds.</p>}
           <button type="button" className="mt-3 text-sm font-medium text-brand-700" onClick={() => {
             setDraft(current => ({ ...current, wordRepetitionPauseMs: 400 }));

@@ -7,6 +7,7 @@ const NAV_LINKS = [
   { href: '/dashboard/lessons', label: 'Lessons' },
   { href: '/dashboard/vocabulary', label: 'Vocabulary' },
   { href: '/dashboard/learners', label: 'Learners' },
+  { href: '/dashboard/effect-types', label: 'Effect types' },
   { href: '/dashboard/settings', label: 'Settings' },
 ];
 
