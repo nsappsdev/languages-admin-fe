@@ -13,34 +13,52 @@ function sentenceEnds(text: string) {
   return ends;
 }
 
+type SaveExplanation = (sentenceId: string, explanation: string, showToLearners: boolean) => Promise<void>;
+
 function ExplanationEditor({ index, saved, disabled, onSave, onDirtyChange }: {
-  index: number; saved: string; disabled: boolean;
-  onSave: (sentenceId: string, explanation: string) => Promise<void>;
+  index: number; saved?: SentenceExplanation; disabled: boolean;
+  onSave: SaveExplanation;
   onDirtyChange?: (sentenceId: string, dirty: boolean) => void;
 }) {
   const sentenceId = `sentence-${index}`;
-  const [value, setValue] = useState(saved);
-  const [persisted, setPersisted] = useState(saved);
+  const text = saved?.explanation ?? '';
+  const shared = saved ? saved.showToLearners === true : true;
+  const [value, setValue] = useState(text);
+  const [visible, setVisible] = useState(shared);
+  const [persisted, setPersisted] = useState({ text, shared });
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
+  const dirty = value !== persisted.text || visible !== persisted.shared;
   useEffect(() => {
-    if (value === persisted) { setValue(saved); setPersisted(saved); }
+    if (!dirty) { setValue(text); setVisible(shared); setPersisted({ text, shared }); }
     // Keep an unsaved draft while workspace queries refetch.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [saved]);
-  const dirty = value !== persisted;
+  }, [text, shared]);
   useEffect(() => { onDirtyChange?.(sentenceId, dirty); return () => onDirtyChange?.(sentenceId, false); }, [sentenceId, dirty, onDirtyChange]);
   return <div className="space-y-1">
-    <label htmlFor={`explanation-${sentenceId}`} className="text-xs font-semibold text-slate-600">Explanation for sentence {index + 1} (admin only)</label>
+    <label htmlFor={`explanation-${sentenceId}`} className="text-xs font-semibold text-slate-600">Explanation for sentence {index + 1}</label>
     <textarea id={`explanation-${sentenceId}`} aria-label={`Explanation for sentence ${index + 1}`} value={value}
-      maxLength={5000} rows={2} disabled={disabled || pending} placeholder="Optional explanation for administrators"
+      maxLength={5000} rows={2} disabled={disabled || pending} placeholder="Explain the meaning or context of this sentence"
       onChange={event => setValue(event.target.value)} className="w-full resize-y rounded-md border border-slate-300 px-2 py-1 text-sm" />
-    <button type="button" className="rounded-md border border-slate-300 px-3 py-1 text-xs disabled:opacity-50"
-      disabled={disabled || pending || !dirty} aria-label={`Save explanation for sentence ${index + 1}`}
-      onClick={() => { setError(''); setPending(true); void onSave(sentenceId, value).then(() => setPersisted(value))
-        .catch(e => setError(e instanceof Error ? e.message : 'Unable to save explanation.')).finally(() => setPending(false)); }}>
-      {pending ? 'Saving…' : 'Save explanation'}
-    </button>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <label className="flex items-center gap-2 text-xs text-slate-700">
+        <input type="checkbox" checked={visible} disabled={disabled || pending || !value.trim()}
+          aria-label={`Show explanation for sentence ${index + 1} to learners when published`}
+          onChange={event => setVisible(event.target.checked)} />
+        Show to learners when published
+      </label>
+      <button type="button" className="rounded-md border border-slate-300 px-3 py-1 text-xs disabled:opacity-50"
+        disabled={disabled || pending || !dirty} aria-label={`Save explanation for sentence ${index + 1}`}
+        onClick={() => {
+          const next = { text: value.trim(), shared: value.trim() ? visible : true };
+          setError(''); setPending(true);
+          void onSave(sentenceId, next.text, !!next.text && visible).then(() => {
+            setValue(next.text); setVisible(next.shared); setPersisted(next);
+          }).catch(e => setError(e instanceof Error ? e.message : 'Unable to save explanation.')).finally(() => setPending(false));
+        }}>
+        {pending ? 'Saving…' : 'Save explanation'}
+      </button>
+    </div>
     {error ? <p role="alert" className="text-sm text-rose-700">{error}</p> : null}
   </div>;
 }
@@ -52,7 +70,7 @@ export function SentenceAudioControls({ text, recordings, plannedEnds, explanati
   explanations?: SentenceExplanation[];
   audioDisabled?: boolean;
   onSave: (endOffsets: number[]) => Promise<void>;
-  onSaveExplanation?: (sentenceId: string, explanation: string) => Promise<void>;
+  onSaveExplanation?: SaveExplanation;
   disabled: boolean;
   actionsDisabled?: boolean;
   onGenerate: (endOffsets: number[], sentenceIndex?: number, regenerate?: boolean) => void;
@@ -111,7 +129,7 @@ export function SentenceAudioControls({ text, recordings, plannedEnds, explanati
           {recording?.requiresRegeneration ? <p className="text-sm text-amber-800">The previous request could not be confirmed. Use Regenerate sentence to make a new request.</p> : null}
           {recording?.alignmentIssue ? <p className="text-sm text-amber-800">{recording.alignmentIssue} {recording.repairError ?? 'The recording is saved. Repair timings keeps the same audio.'}</p> : null}
           {recording?.assetId && preview === recording.assetId ? <RecordingPreview key={recording.assetId} assetId={recording.assetId} word={`sentence ${index + 1}`} /> : null}
-          {onSaveExplanation ? <ExplanationEditor index={index} saved={explanations?.find(item => item.sentenceId === `sentence-${index}` && item.charStart === span.charStart && item.charEnd === span.charEnd)?.explanation ?? ''}
+          {onSaveExplanation ? <ExplanationEditor index={index} saved={explanations?.find(item => item.sentenceId === `sentence-${index}` && item.charStart === span.charStart && item.charEnd === span.charEnd)}
             disabled={disabled || dirty} onSave={onSaveExplanation} onDirtyChange={onExplanationDirtyChange} /> : null}
         </li>;
       })}

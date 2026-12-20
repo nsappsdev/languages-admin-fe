@@ -34,7 +34,7 @@ function createFakeServer() {
     narration: null as null | { id: string; assetId: string; provider: string; model: string; voiceId: string; createdAt: string },
     alignmentId: null as string | null,
     entries: {} as Record<string, { selected: boolean; translations: { languageCode: string; translation: string }[]; clipAssetId: string | null }>,
-    explanations: {} as Record<string, string>,
+    explanations: {} as Record<string, { explanation: string; showToLearners: boolean }>,
   };
 
   const OCCURRENCE_ID = 'occ-1';
@@ -52,7 +52,7 @@ function createFakeServer() {
           narration: state.narration,
           alignmentSummary: state.alignmentId ? { id: state.alignmentId, status: 'OK' } : null,
           audioGenerationConfigured: true,
-          sentenceExplanations: Object.entries(state.explanations).map(([sentenceId, explanation]) => ({ sentenceId, charStart: 0, charEnd: 12, explanation })),
+          sentenceExplanations: Object.entries(state.explanations).map(([sentenceId, note]) => ({ sentenceId, charStart: 0, charEnd: 12, ...note })),
         },
       });
     }
@@ -65,9 +65,9 @@ function createFakeServer() {
 
     if (url.includes('/sentences/sentence-0/explanation') && method === 'PUT') {
       const body = JSON.parse(String(init?.body ?? '{}'));
-      if (body.explanation.trim()) state.explanations[body.sentenceId] = body.explanation.trim();
+      if (body.explanation.trim()) state.explanations[body.sentenceId] = { explanation: body.explanation.trim(), showToLearners: body.showToLearners };
       else delete state.explanations[body.sentenceId];
-      return jsonResponse(200, { sentenceId: body.sentenceId, explanation: state.explanations[body.sentenceId] ?? null });
+      return jsonResponse(200, { sentenceId: body.sentenceId, ...(state.explanations[body.sentenceId] ?? { explanation: null, showToLearners: false }) });
     }
 
     if (url.includes('/narration-jobs') && method === 'POST') {
@@ -198,10 +198,15 @@ describe('TextAuthoringPanel', () => {
     const view = render(<TextAuthoringPanel lessonId="lesson-1" textId="item-1" />, { wrapper: createWrapper() });
     await user.type(await screen.findByRole('textbox', { name: 'Explanation for sentence 1' }), 'Why this sentence matters');
     await user.click(screen.getByRole('button', { name: 'Save explanation for sentence 1' }));
-    await waitFor(() => expect(server.state.explanations['sentence-0']).toBe('Why this sentence matters'));
+    await waitFor(() => expect(server.state.explanations['sentence-0']).toEqual({ explanation: 'Why this sentence matters', showToLearners: true }));
     view.unmount();
     render(<TextAuthoringPanel lessonId="lesson-1" textId="item-1" />, { wrapper: createWrapper() });
     expect(await screen.findByRole('textbox', { name: 'Explanation for sentence 1' })).toHaveValue('Why this sentence matters');
+    const share = screen.getByRole('checkbox', { name: /Show explanation for sentence 1/ });
+    expect(share).toBeChecked();
+    await user.click(share);
+    await user.click(screen.getByRole('button', { name: 'Save explanation for sentence 1' }));
+    await waitFor(() => expect(server.state.explanations['sentence-0'].showToLearners).toBe(false));
     expect(fetchMock.mock.calls.some(([url, init]) => String(url).includes('/sentences/sentence-0/explanation') && init?.method === 'PUT')).toBe(true);
   });
 

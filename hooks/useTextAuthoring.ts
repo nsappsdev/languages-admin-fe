@@ -80,8 +80,8 @@ export function useTextAuthoringMutations(lessonId: string, textId: string) {
   });
 
   const saveSentenceExplanation = useMutation({
-    mutationFn: (input: { contentRevisionId: string; expectedDraftVersion: number; sentenceId: string; explanation: string }) =>
-      request<{ sentenceId: string; explanation: string | null }>(`/admin/lessons/${lessonId}/texts/${textId}/sentences/${input.sentenceId}/explanation`, {
+    mutationFn: (input: { contentRevisionId: string; expectedDraftVersion: number; sentenceId: string; explanation: string; showToLearners: boolean }) =>
+      request<{ sentenceId: string; explanation: string | null; showToLearners: boolean }>(`/admin/lessons/${lessonId}/texts/${textId}/sentences/${input.sentenceId}/explanation`, {
         method: 'PUT', body: JSON.stringify(input),
       }),
     onSuccess: () => { void queryClient.invalidateQueries({ queryKey: ['text-workspace', lessonId, textId] }); },

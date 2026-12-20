@@ -59,6 +59,7 @@ export interface SentenceExplanation {
   charStart: number;
   charEnd: number;
   explanation: string;
+  showToLearners?: boolean;
 }
 
 export type AudioJobKind = 'GENERATE_NARRATION' | 'EXTRACT_CLIPS' | 'GENERATE_VOCABULARY';
