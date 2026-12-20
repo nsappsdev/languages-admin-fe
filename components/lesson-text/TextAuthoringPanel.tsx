@@ -109,7 +109,7 @@ export function TextAuthoringPanel({ lessonId, textId, textLimit = DEFAULT_LESSO
       disabled={textDirty || generating || mutations.saveSentencePlan.isPending || mutations.saveContentRevision.isPending || savingVocabulary || translationsDirty || importDirty || phraseDirty}
       audioDisabled={!workspace.audioGenerationConfigured}
       onSave={async ends => { await mutations.saveSentencePlan.mutateAsync({ contentRevisionId: workspace.contentRevision!.id, expectedDraftVersion: workspace.draftVersion, sentenceEndOffsets: ends }); }}
-      onSaveExplanation={async (sentenceId, explanation) => { await mutations.saveSentenceExplanation.mutateAsync({ contentRevisionId: workspace.contentRevision!.id, expectedDraftVersion: workspace.draftVersion, sentenceId, explanation }); }}
+      onSaveExplanation={async (sentenceId, explanation, showToLearners) => { await mutations.saveSentenceExplanation.mutateAsync({ contentRevisionId: workspace.contentRevision!.id, expectedDraftVersion: workspace.draftVersion, sentenceId, explanation, showToLearners }); }}
       onExplanationDirtyChange={onExplanationDirty}
       onRepair={index => void run(async () => { const result = await mutations.requestTimingRepair.mutateAsync({ contentRevisionId: workspace.contentRevision!.id, expectedDraftVersion: workspace.draftVersion, sentenceIndex: index }); setJobId(result.job.id); })}
       onDirtyChange={setSentenceBreaksDirty} onGenerate={(ends, index, regenerate) => void run(() => saveAndGenerate(ends, index, regenerate))} />
