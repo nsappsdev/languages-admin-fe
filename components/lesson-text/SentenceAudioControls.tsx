@@ -63,9 +63,10 @@ function ExplanationEditor({ index, saved, disabled, onSave, onDirtyChange }: {
   </div>;
 }
 
-export function SentenceAudioControls({ text, recordings, plannedEnds, explanations, disabled, actionsDisabled, audioDisabled, onSave, onSaveExplanation, onGenerate, onRepair, onDirtyChange, onExplanationDirtyChange }: {
+export function SentenceAudioControls({ text, unsavedText, recordings, plannedEnds, explanations, disabled, actionsDisabled, audioDisabled, onSave, onSaveExplanation, onGenerate, onRepair, onDirtyChange, onExplanationDirtyChange }: {
   text: string;
   recordings: SentenceRecording[];
+  unsavedText?: boolean;
   plannedEnds?: number[];
   explanations?: SentenceExplanation[];
   audioDisabled?: boolean;
@@ -94,18 +95,26 @@ export function SentenceAudioControls({ text, recordings, plannedEnds, explanati
     const raw = text.slice(start, end);
     return { text: raw.trim(), charStart: start + raw.length - raw.trimStart().length, charEnd: end - (raw.length - raw.trimEnd().length) };
   });
+  const matched = spans.map(span => recordings.find(item =>
+    item.charStart === span.charStart && item.charEnd === span.charEnd && item.text === span.text));
+  const missing = matched.filter(item => !item?.assetId).length;
+  const batchLabel = dirty ? 'Prepare updated sentence audio'
+    : missing === 0 ? 'Use saved recordings'
+    : missing === spans.length ? 'Generate all sentences'
+    : `Generate ${missing} missing ${missing === 1 ? 'sentence' : 'sentences'}`;
   const buttonClass = 'rounded-md border border-slate-300 px-3 py-2 text-xs disabled:opacity-50';
+  if (unsavedText) return <p className="text-sm text-slate-600">Save the text to check which sentences need audio. Unchanged recordings will be reused.</p>;
   return <section aria-label="Sentence audio" className="space-y-3 rounded-lg border border-slate-200 p-4">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div><h3 className="text-base font-semibold text-slate-900">Sentence audio</h3>
-        <p className="mt-1 text-sm text-slate-600">Review {spans.length} {spans.length === 1 ? 'sentence' : 'sentences'}. Each gets a separate recording. Playback reads these recordings in order.</p></div>
+        <p className="mt-1 text-sm text-slate-600">Review {spans.length} {spans.length === 1 ? 'sentence' : 'sentences'}. {dirty ? 'Save sentence breaks to check for matching recordings.' : `${spans.length - missing} recorded · ${missing} missing`}</p></div>
       {dirty ? <button type="button" disabled={disabled || actionsDisabled} onClick={() => { setEditedEnds(null); setSplitAt(null); }} className={buttonClass}>Reset sentence breaks</button> : null}
     </div>
     <p className="text-xs text-slate-500">To split a sentence, place the cursor between words below. Use Join next to combine two sentences. Edit wording in Full text.</p>
     <ol className="max-h-96 divide-y divide-slate-200 overflow-y-auto rounded-md border border-slate-200">
       {spans.map((span, index) => {
-        const recording = recordings.find(item => item.charStart === span.charStart && item.charEnd === span.charEnd && item.text === span.text);
-        let status = 'Needs audio';
+        const recording = matched[index];
+        let status = dirty ? 'Check after saving' : 'Needs audio';
         if (recording?.assetId) status = recording.alignmentIssue ? 'Timing needs review' : 'Ready';
         if (recording?.generationError) status = recording.assetId ? 'Previous recording available' : 'Generation failed';
         const regenerate = Boolean(recording?.assetId || recording?.requiresRegeneration);
@@ -141,7 +150,7 @@ export function SentenceAudioControls({ text, recordings, plannedEnds, explanati
     <div className="flex flex-wrap gap-3">
     {dirty ? <button type="button" disabled={disabled || actionsDisabled} onClick={() => { setSaveError(''); void onSave(ends).then(() => setEditedEnds(null)).catch(error => setSaveError(error instanceof Error ? error.message : 'Unable to save sentence breaks.')); }} className={buttonClass}>Save sentence breaks</button> : null}
     <button type="button" disabled={disabled || actionsDisabled || audioDisabled || !spans.length} onClick={() => onGenerate(ends)}
-      className="rounded-md bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">Generate all sentences</button>
+      className="rounded-md bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{batchLabel}</button>
     </div>
     {saveError ? <p role="alert" className="text-sm text-rose-700">{saveError}</p> : null}
     <p className="text-xs text-slate-500">Preparation reuses matching recordings and checks their timings automatically. Timing repair keeps the audio and may use ElevenLabs alignment credits. Generating or regenerating audio uses speech credits.</p>

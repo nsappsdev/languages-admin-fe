@@ -102,7 +102,7 @@ export function TextAuthoringPanel({ lessonId, textId, textLimit = DEFAULT_LESSO
 
     </div>
     <SentenceAudioControls key={`${text}-${JSON.stringify(workspace.sentenceEndOffsets)}`} text={text}
-      recordings={textDirty ? [] : workspace.sentences ?? []}
+      unsavedText={textDirty} recordings={textDirty ? [] : workspace.sentences ?? []}
       plannedEnds={textDirty ? undefined : workspace.sentenceEndOffsets}
       explanations={workspace.sentenceExplanations}
       actionsDisabled={explanationDirty || mutations.saveSentenceExplanation.isPending}

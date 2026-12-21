@@ -27,6 +27,9 @@ it('generates one sentence before any audio exists and distinguishes regeneratio
   fireEvent.click(screen.getByRole('button', { name: 'Generate all sentences' }));
   expect(onGenerate).toHaveBeenLastCalledWith([14, 31]);
   rerender(<SentenceAudioControls {...props} recordings={[{ text: 'One sentence.', charStart: 0, charEnd: 13, assetId: 'sentence-a', startSample: 0, endSample: 100 }]} plannedEnds={[14, 31]} />);
+  expect(screen.queryByRole('button', { name: 'Generate all sentences' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Generate 1 missing sentence' }));
+  expect(onGenerate).toHaveBeenLastCalledWith([14, 31]);
   fireEvent.click(screen.getByRole('button', { name: 'Regenerate sentence 1' }));
   expect(onGenerate.mock.calls.at(-1)?.slice(1)).toEqual([0, true]);
 });
@@ -81,4 +84,15 @@ it('shows the original error and reserves the charge warning for ambiguous failu
   expect(screen.getByText(/Check ElevenLabs history/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Regenerate sentence 1' }));
   expect(props.onGenerate.mock.calls.at(-1)?.slice(1)).toEqual([0, true]);
+});
+
+it('waits for saved recording matches before reporting missing sentences', () => {
+  const props = { text: 'Updated.', recordings: [], disabled: false, onSave: jest.fn(), onDirtyChange: jest.fn(), onGenerate: jest.fn() };
+  const { rerender } = render(<SentenceAudioControls {...props} unsavedText />);
+  expect(screen.queryByText('Needs audio')).toBeNull();
+  expect(screen.getByText(/Save the text to check/)).toBeInTheDocument();
+  rerender(<SentenceAudioControls {...props} recordings={[
+    { text: 'Updated.', charStart: 0, charEnd: 8, assetId: 'saved', startSample: 0, endSample: 10 },
+  ]} />);
+  expect(screen.getByRole('button', { name: 'Use saved recordings' })).toBeEnabled();
 });
