@@ -19,6 +19,7 @@ export interface TextNarrationSummary {
 
 export interface SentenceRecording {
   requiresRegeneration?: boolean;
+  generationError?: string;
   alignmentIssue?: string;
   canRepair?: boolean;
   repairError?: string;

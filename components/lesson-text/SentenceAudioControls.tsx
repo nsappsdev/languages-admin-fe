@@ -105,12 +105,15 @@ export function SentenceAudioControls({ text, recordings, plannedEnds, explanati
     <ol className="max-h-96 divide-y divide-slate-200 overflow-y-auto rounded-md border border-slate-200">
       {spans.map((span, index) => {
         const recording = recordings.find(item => item.charStart === span.charStart && item.charEnd === span.charEnd && item.text === span.text);
+        let status = 'Needs audio';
+        if (recording?.assetId) status = recording.alignmentIssue ? 'Timing needs review' : 'Ready';
+        if (recording?.generationError) status = recording.assetId ? 'Previous recording available' : 'Generation failed';
         const regenerate = Boolean(recording?.assetId || recording?.requiresRegeneration);
         const offset = splitAt?.index === index ? splitAt.offset : -1;
         const canSplit = offset > span.charStart && offset < span.charEnd &&
           /\s/.test(text[offset - 1] ?? '') && /[\p{L}\p{N}]/u.test(text.slice(span.charStart, offset)) && /[\p{L}\p{N}]/u.test(text.slice(offset, span.charEnd));
         return <li key={`${span.charStart}-${span.charEnd}`} className="space-y-2 p-3">
-          <label htmlFor={`${id}-${index}`} className="text-xs font-semibold text-slate-600">Sentence {index + 1}{recording?.assetId ? recording.alignmentIssue ? ' · Timing needs review' : ' · Ready' : ' · Needs audio'}</label>
+          <label htmlFor={`${id}-${index}`} className="text-xs font-semibold text-slate-600">Sentence {index + 1} · {status}</label>
           <textarea id={`${id}-${index}`} readOnly value={span.text} rows={2} disabled={disabled}
             onSelect={event => setSplitAt({ index, offset: span.charStart + event.currentTarget.selectionStart })}
             className="w-full resize-y rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-sm focus-visible:outline-brand-500" />
@@ -126,7 +129,8 @@ export function SentenceAudioControls({ text, recordings, plannedEnds, explanati
             <button type="button" disabled={disabled || actionsDisabled || audioDisabled} onClick={() => onGenerate(ends, index, regenerate)}
               aria-label={`${regenerate ? 'Regenerate' : 'Generate'} sentence ${index + 1}`} className={buttonClass}>{regenerate ? 'Regenerate sentence' : 'Generate sentence'}</button>
           </div>
-          {recording?.requiresRegeneration ? <p className="text-sm text-amber-800">The previous request could not be confirmed. Use Regenerate sentence to make a new request.</p> : null}
+          {recording?.generationError ? <p className="break-words text-sm text-rose-700">{recording.generationError}</p> : null}
+          {recording?.requiresRegeneration ? <p className="text-sm text-amber-800">Check ElevenLabs history before regenerating. A new request may use credits again.</p> : null}
           {recording?.alignmentIssue ? <p className="text-sm text-amber-800">{recording.alignmentIssue} {recording.repairError ?? 'The recording is saved. Repair timings keeps the same audio.'}</p> : null}
           {recording?.assetId && preview === recording.assetId ? <RecordingPreview key={recording.assetId} assetId={recording.assetId} word={`sentence ${index + 1}`} /> : null}
           {onSaveExplanation ? <ExplanationEditor index={index} saved={explanations?.find(item => item.sentenceId === `sentence-${index}` && item.charStart === span.charStart && item.charEnd === span.charEnd)}

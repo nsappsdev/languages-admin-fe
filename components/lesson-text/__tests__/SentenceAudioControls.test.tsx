@@ -66,3 +66,19 @@ it('edits one sentence explanation, saves, reloads and clears it', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Save explanation for sentence 2' }));
   await waitFor(() => expect(onSaveExplanation).toHaveBeenCalledWith('sentence-1', '', false));
 });
+
+it('shows the original error and reserves the charge warning for ambiguous failures', () => {
+  const row = { text: 'One sentence.', charStart: 0, charEnd: 13, assetId: null, startSample: 0, endSample: 0,
+    generationError: 'Voice access denied.' };
+  const props = { text: row.text, disabled: false, onSave: jest.fn(), onDirtyChange: jest.fn(), onGenerate: jest.fn() };
+  const { rerender } = render(<SentenceAudioControls {...props} recordings={[row]} />);
+  expect(screen.getByText(row.generationError)).toBeInTheDocument();
+  expect(screen.queryByText(/Check ElevenLabs history/)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Generate sentence 1' }));
+  expect(props.onGenerate.mock.calls.at(-1)?.slice(1)).toEqual([0, false]);
+  rerender(<SentenceAudioControls {...props} recordings={[{ ...row, requiresRegeneration: true, generationError: 'Connection lost.' }]} />);
+  expect(screen.getByText('Connection lost.')).toBeInTheDocument();
+  expect(screen.getByText(/Check ElevenLabs history/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Regenerate sentence 1' }));
+  expect(props.onGenerate.mock.calls.at(-1)?.slice(1)).toEqual([0, true]);
+});
