@@ -1,7 +1,7 @@
 'use client';
 import { TextReadiness } from '../../lib/textAuthoringTypes';
 const REASONS: Record<string, string> = {
-  NARRATION_MISSING: 'Generate audio for every sentence.',
+  NARRATION_MISSING: 'Prepare sentence audio for the saved text. Only missing recordings need generation.',
   NARRATION_FAILED: 'Sentence audio generation failed. Try generating again.',
   NARRATION_IN_PROGRESS: 'Sentence audio is being generated.',
   ALIGNMENT_MISSING: 'Generate sentence audio to prepare playback timing.',
