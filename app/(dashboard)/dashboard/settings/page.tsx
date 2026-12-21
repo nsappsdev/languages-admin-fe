@@ -64,6 +64,14 @@ export default function SettingsPage() {
   const effectTypes = useEffectTypes();
   const [draft, setDraft] = useState<UpdateSettingsInput>({});
   const form = { ...data?.settings, ...draft };
+  const library = {
+    libraryRevealDelayMs: form.libraryRevealDelayMs ?? 500,
+    libraryFadeDurationMs: form.libraryFadeDurationMs ?? 250,
+    libraryPlaySentenceAfterMiss: form.libraryPlaySentenceAfterMiss ?? true,
+    libraryPlaySentenceOnLongPress: form.libraryPlaySentenceOnLongPress ?? true,
+  };
+  const validTiming = (value: number) => Number.isInteger(value) && value >= 0 && value <= 10000;
+  const validLibrary = validTiming(library.libraryRevealDelayMs) && validTiming(library.libraryFadeDurationMs);
   const pauseMs = form.wordRepetitionPauseMs ?? 800;
   const validPause = Number.isInteger(pauseMs) && pauseMs >= 0 && pauseMs <= 3000;
   const textLimit = form.maxLessonTextCharacters ?? DEFAULT_LESSON_TEXT_LIMIT;
@@ -109,6 +117,45 @@ export default function SettingsPage() {
   return (
     <div className="max-w-4xl space-y-8">
       <h2 className="text-lg font-semibold text-slate-900">App Settings</h2>
+
+      <section aria-labelledby="library-heading" className="space-y-4">
+        <h3 id="library-heading" className="text-sm font-semibold uppercase tracking-wide text-slate-700">Library review</h3>
+        <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-5">
+          <p className="text-sm text-slate-600">Applies to all learners the next time they open the Library.</p>
+          <div className="grid gap-4 sm:grid-cols-2">
+            {([
+              ['libraryRevealDelayMs', 'Translation reveal delay (ms)'],
+              ['libraryFadeDurationMs', 'Translation fade duration (ms)'],
+            ] as const).map(([key, label]) => (
+              <label key={key} className="block text-sm font-medium text-slate-800">
+                {label}
+                <input type="number" min={0} max={10000} step={1} value={Number.isNaN(library[key]) ? '' : library[key]}
+                  aria-invalid={!validTiming(library[key])} aria-describedby="library-timing-help"
+                  onChange={event => {
+                    const value = event.target.valueAsNumber;
+                    setDraft(current => ({ ...current, [key]: value }));
+                  }}
+                  className="mt-2 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+              </label>
+            ))}
+          </div>
+          <p id="library-timing-help" className="text-xs text-slate-500">Use 0 for an immediate reveal or no fade. 1000 ms is one second.</p>
+          {!validLibrary && <p role="alert" className="text-sm text-red-600">Enter whole numbers from 0 to 10000 milliseconds.</p>}
+          {([
+            ['libraryPlaySentenceAfterMiss', 'Play the sentence after a wrong answer'],
+            ['libraryPlaySentenceOnLongPress', 'Play the sentence when a learner long-presses a word'],
+          ] as const).map(([key, label]) => (
+            <label key={key} className="flex items-center gap-2 text-sm text-slate-800">
+              <input type="checkbox" checked={library[key]} onChange={event => {
+                const checked = event.target.checked;
+                setDraft(current => ({ ...current, [key]: checked }));
+              }} />
+              {label}
+            </label>
+          ))}
+        </div>
+        <SettingsSectionSave label="Save Library settings" values={library} onSaved={clearSavedDraft} disabled={!validLibrary} />
+      </section>
 
       {data?.settings ? <ReaderAppearance settings={data.settings} /> : null}
 

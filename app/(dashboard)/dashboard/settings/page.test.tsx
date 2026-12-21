@@ -197,3 +197,22 @@ it('saves the app version with invalid drafts elsewhere and preserves those draf
   expect(pause).toHaveValue(3001);
   expect(screen.getByRole('spinbutton', { name: 'Latest build' })).toHaveValue(44);
 });
+
+it('validates and saves only the global Library settings, including zero and false', () => {
+  render(<SettingsPage />);
+  const review = within(screen.getByRole('region', { name: 'Library review' }));
+  const save = review.getByRole('button', { name: 'Save Library settings' });
+  const delay = review.getByLabelText('Translation reveal delay (ms)');
+  for (const value of ['', '-1', '1.5', '10001']) {
+    fireEvent.change(delay, { target: { value } });
+    expect(save).toBeDisabled();
+  }
+  fireEvent.change(delay, { target: { value: '0' } });
+  fireEvent.change(review.getByLabelText('Translation fade duration (ms)'), { target: { value: '600' } });
+  fireEvent.click(review.getByLabelText(/after a wrong answer/));
+  fireEvent.click(save);
+  expect(mutate.mock.calls[0][0]).toEqual({
+    libraryRevealDelayMs: 0, libraryFadeDurationMs: 600,
+    libraryPlaySentenceAfterMiss: false, libraryPlaySentenceOnLongPress: true,
+  });
+});
