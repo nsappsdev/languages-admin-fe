@@ -9,6 +9,7 @@ import { ApiError, useApiClient } from '../../../../../hooks/useApiClient';
 import { TextAuthoringPanel } from '../../../../../components/lesson-text/TextAuthoringPanel';
 import { TextReadiness } from '../../../../../lib/textAuthoringTypes';
 import { DeleteLessonButton } from '../../../../../components/lessons/DeleteLessonButton';
+import { TextLimitNotice } from '../../../../../components/lesson-text/TextLimitNotice';
 import { DEFAULT_LESSON_TEXT_LIMIT } from '../../../../../lib/apiTypes';
 
 interface TextError { textId: string; order: number; readiness?: TextReadiness; message?: string }
@@ -119,8 +120,9 @@ export default function LessonDetailPage() {
         </article>;
       })}
       {adding ? <section className="space-y-3 rounded-xl border border-dashed border-slate-300 p-4">
-        <label htmlFor="new-text" className="text-sm font-medium">New text</label><textarea id="new-text" value={newText} onChange={e => setNewText(e.target.value)} maxLength={textLimit} rows={5} className="w-full rounded-lg border border-slate-300 p-3" />
+        <label htmlFor="new-text" className="text-sm font-medium">New text</label><textarea id="new-text" value={newText} onChange={e => setNewText(e.target.value)} aria-invalid={newText.length > textLimit} rows={5} className="w-full rounded-lg border border-slate-300 p-3" />
         <p className="text-xs text-slate-500">{newText.length.toLocaleString()} / {textLimit.toLocaleString()} characters</p>
+        <TextLimitNotice length={newText.length} limit={textLimit} />
         <button type="button" className={secondary} disabled={!newText.trim() || newText.length > textLimit || pending} onClick={() => void run(async () => { await createItem.mutateAsync({ lessonId, text: newText }); setNewText(''); setAdding(false); })}>Add text</button>
         <button type="button" className="ml-3 text-xs text-slate-500" onClick={() => { setAdding(false); setNewText(''); }}>Cancel</button>
       </section> : <button type="button" className={secondary} onClick={() => setAdding(true)}>+ Add text</button>}

@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation';
 import { FormEvent, useMemo, useState } from 'react';
 import { useApiClient } from '../../../../../hooks/useApiClient';
 import { useSettings } from '../../../../../hooks/useSettings';
+import { TextLimitNotice } from '../../../../../components/lesson-text/TextLimitNotice';
 import { DEFAULT_LESSON_TEXT_LIMIT, LessonItem } from '../../../../../lib/apiTypes';
 
 type EditableItem = Pick<LessonItem, 'id' | 'lessonId' | 'text' | 'order'> & {
@@ -160,7 +161,7 @@ export default function NewLessonPage() {
           {error && <p className="text-sm text-rose-600">{error}</p>}
           <button
             type="submit"
-            disabled={isSubmitting}
+            disabled={isSubmitting || items.some(item => item.text.length > textLimit)}
             className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
           >
             {isSubmitting ? 'Creating…' : 'Create lesson'}
@@ -227,7 +228,7 @@ export default function NewLessonPage() {
                     Text
                   </label>
                   <textarea
-                    maxLength={textLimit}
+                    aria-invalid={item.text.length > textLimit}
                     id={`lesson-item-text-${item.localId}`}
                     value={item.text}
                     onChange={(e) =>
@@ -240,6 +241,7 @@ export default function NewLessonPage() {
                     rows={5}
                   />
                   <p className="mt-1 text-xs text-slate-500">{item.text.length.toLocaleString()} / {textLimit.toLocaleString()} characters</p>
+                  <TextLimitNotice length={item.text.length} limit={textLimit} />
                 </div>
               </div>
             ))}

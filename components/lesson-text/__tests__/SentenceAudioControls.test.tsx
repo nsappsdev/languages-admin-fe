@@ -96,3 +96,46 @@ it('waits for saved recording matches before reporting missing sentences', () =>
   ]} />);
   expect(screen.getByRole('button', { name: 'Use saved recordings' })).toBeEnabled();
 });
+
+it('applies the speech limit per sentence and leaves neighboring controls available', () => {
+  const onGenerate = jest.fn();
+  const text = 'A'.repeat(5000) + '. Short.';
+  render(<SentenceAudioControls text={text} recordings={[]} disabled={false} onSave={jest.fn()}
+    onDirtyChange={jest.fn()} onGenerate={onGenerate} />);
+  expect(screen.getByRole('alert')).toHaveTextContent('Sentence 1 has 5,001 characters');
+  expect(screen.getByRole('button', { name: 'Generate sentence 1' })).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Generate sentence 2' }));
+  expect(onGenerate).toHaveBeenCalledWith([5002, text.length], 1, false);
+});
+
+it('edits the first sentence without merging a reviewed split or generating speech', async () => {
+  const onSaveText = jest.fn().mockResolvedValue(undefined), onGenerate = jest.fn();
+  render(<SentenceAudioControls text={'Birds sing at dawn.\nWe look up.'} plannedEnds={[11, 20, 31]} recordings={[]}
+    disabled={false} onSave={jest.fn()} onSaveText={onSaveText} onGenerate={onGenerate} onDirtyChange={jest.fn()} />);
+  const field = screen.getByRole('textbox', { name: /Sentence 1 ·/ });
+  expect(field).not.toHaveAttribute('readonly');
+  fireEvent.change(field, { target: { value: 'The birds sing' } });
+  expect(screen.getByRole('button', { name: 'Generate all sentences' })).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Save sentence' }));
+  await waitFor(() => expect(onSaveText).toHaveBeenCalledWith('The birds sing at dawn.\nWe look up.', [15, 24, 35]));
+  expect(onGenerate).not.toHaveBeenCalled();
+});
+
+it('keeps failed edits for retry and cancels without changing other sentences', async () => {
+  const onSaveText = jest.fn().mockRejectedValue(new Error('Draft changed'));
+  render(<SentenceAudioControls text="One. Two." recordings={[]} textLimit={10} disabled={false}
+    onSave={jest.fn()} onSaveText={onSaveText} onGenerate={jest.fn()} onDirtyChange={jest.fn()} />);
+  const field = screen.getByRole('textbox', { name: /Sentence 1 ·/ });
+  fireEvent.change(field, { target: { value: 'First.' } });
+  expect(screen.getByRole('button', { name: 'Save sentence' })).toBeDisabled();
+  fireEvent.change(field, { target: { value: '' } });
+  expect(screen.getByRole('button', { name: 'Save sentence' })).toBeDisabled();
+  fireEvent.change(field, { target: { value: 'New.' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save sentence' }));
+  await screen.findByText('Draft changed');
+  expect(field).toHaveValue('New.');
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(field).toHaveValue('One.');
+  expect(screen.queryByText('Draft changed')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Generate sentence 2' })).toBeEnabled();
+});

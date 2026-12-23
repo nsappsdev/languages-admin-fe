@@ -8,7 +8,6 @@ const mockBusy = jest.fn();
 let mockJob: { job?: unknown };
 jest.mock('../../../hooks/useApiClient', () => ({ useApiClient: () => ({ request: mockRequest }) }));
 jest.mock('../../../hooks/useAudioJob', () => ({ useAudioJob: () => ({ data: mockJob }) }));
-jest.mock('../../vocabulary/RecordingPreview', () => ({ RecordingPreview: () => <audio aria-label="Saved word preview" /> }));
 const plan = { draftVersion: 8, reuseCount: 1, generateCount: 1, audioGenerationConfigured: true, entries: [
   { entryId: 'one', text: 'bus stop', translation: 'կանգառ', recordingId: 'saved', assetId: 'saved-audio' },
   { entryId: 'two', text: 'shelter', translation: 'ապաստարան', recordingId: null, assetId: null },
@@ -21,13 +20,8 @@ beforeEach(() => { jest.clearAllMocks(); mockJob = {}; mockRequest.mockImplement
 
 it('shows reuse and generation decisions before queuing one explicit job', async () => {
   mount();
-  expect(mockRequest).not.toHaveBeenCalled();
-  await userEvent.click(screen.getByRole('button', { name: 'Check vocabulary audio' }));
-  await screen.findByText('1 entries can reuse audio · 1 new recordings needed');
-  expect(screen.getByText('Reuse saved audio')).toBeInTheDocument();
-  expect(screen.getByText('Generate new audio')).toBeInTheDocument();
-  await userEvent.click(screen.getByRole('button', { name: 'Listen' }));
-  expect(screen.getByLabelText('Saved word preview')).toBeInTheDocument();
+  await screen.findByText('1 saved · 1 to generate with ElevenLabs');
+  expect(screen.queryByText('bus stop')).toBeNull();
   await userEvent.click(screen.getByRole('button', { name: 'Reuse saved audio & generate 1 new recordings' }));
   await waitFor(() => expect(mockBusy).toHaveBeenCalledWith(true));
   expect(mockRequest).toHaveBeenCalledWith('/admin/lessons/lesson/texts/text/vocabulary/audio-jobs', expect.objectContaining({ method: 'POST',
@@ -37,12 +31,12 @@ it('shows reuse and generation decisions before queuing one explicit job', async
 
 it('allows all saved recordings to be reused without provider configuration', async () => {
   mockRequest.mockResolvedValue({ ...plan, generateCount: 0, reuseCount: 2, audioGenerationConfigured: false });
-  mount(); await userEvent.click(screen.getByRole('button', { name: 'Check vocabulary audio' }));
+  mount();
   expect(await screen.findByRole('button', { name: 'Use saved vocabulary audio' })).toBeEnabled();
 });
 
 it('blocks changes when translations or the source text are unsaved', () => {
-  mount(true); expect(screen.getByRole('button', { name: 'Check vocabulary audio' })).toBeDisabled();
+  mount(true); expect(screen.getByText(/Finish pending edits/)).toBeInTheDocument();
   expect(mockRequest).not.toHaveBeenCalled();
 });
 
@@ -54,16 +48,23 @@ it('shows the reuse and generation totals after a finished job', () => {
 it('prepares clips from sentences without requiring a speech provider', async () => {
   mockRequest.mockImplementation(async (_url, options) => options?.method === 'POST' ? { job: { id: 'clip-job', status: 'QUEUED' } } :
     { ...plan, source: 'sentences', generateCount: 0, extractCount: 1, canPrepare: true, audioGenerationConfigured: false });
-  mount(); await userEvent.click(screen.getByRole('button', { name: 'Check vocabulary audio' }));
-  expect(await screen.findByText('Extract from sentence')).toBeInTheDocument();
-  await userEvent.click(screen.getByRole('button', { name: 'Prepare audio from sentences' }));
+  mount();
+  expect(await screen.findByText('1 of 2 ready · 1 missing')).toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: 'Prepare 1 missing' }));
   await waitFor(() => expect(mockRequest).toHaveBeenCalledWith(expect.stringContaining('/audio-jobs'), expect.objectContaining({ method: 'POST' })));
 });
 
 it('explains why sentence audio must be ready first', async () => {
   mockRequest.mockResolvedValue({ ...plan, source: 'sentences', generateCount: 0, extractCount: 1, canPrepare: false,
     blockedReason: 'Generate all sentence recordings before preparing word audio.' });
-  mount(); await userEvent.click(screen.getByRole('button', { name: 'Check vocabulary audio' }));
-  expect(await screen.findByRole('button', { name: 'Prepare audio from sentences' })).toBeDisabled();
+  mount();
+  expect(await screen.findByRole('button', { name: 'Prepare 1 missing' })).toBeDisabled();
   expect(screen.getByRole('status')).toHaveTextContent('Generate all sentence recordings');
+});
+
+it('shows all clips ready without offering a redundant preparation job', async () => {
+  mockRequest.mockResolvedValue({ ...plan, source: 'sentences', generateCount: 0, reuseCount: 2, extractCount: 0 });
+  mount();
+  expect(await screen.findByText('2 of 2 ready')).toBeInTheDocument();
+  expect(screen.queryByRole('button')).toBeNull();
 });

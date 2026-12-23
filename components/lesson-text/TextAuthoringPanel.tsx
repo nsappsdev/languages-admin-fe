@@ -10,6 +10,7 @@ import { VocabularyImport } from './VocabularyImport';
 import { learningOccurrences } from '../../lib/vocabularyImport';
 import { SentenceAudioControls } from './SentenceAudioControls';
 import { VocabularyAudioControls } from './VocabularyAudioControls';
+import { TextLimitNotice } from './TextLimitNotice';
 import { DEFAULT_LESSON_TEXT_LIMIT } from '../../lib/apiTypes';
 
 export function TextAuthoringPanel({ lessonId, textId, textLimit = DEFAULT_LESSON_TEXT_LIMIT, onBusyChange }: {
@@ -28,7 +29,7 @@ export function TextAuthoringPanel({ lessonId, textId, textLimit = DEFAULT_LESSO
   const [importDirty, setImportDirty] = useState(false);
   const [phraseDirty, setPhraseDirty] = useState(false);
   const [wordAudioBusy, setWordAudioBusy] = useState(false);
-  const [sentenceBreaksDirty, setSentenceBreaksDirty] = useState(false);
+  const [sentenceDirty, setSentenceDirty] = useState(false);
   const [explanationsDirty, setExplanationsDirty] = useState<Record<string, boolean>>({});
   const [dirtyTranslations, setDirtyTranslations] = useState<Record<string, boolean>>({});
   const alignmentId = workspace?.alignmentSummary?.id ?? null;
@@ -42,7 +43,8 @@ export function TextAuthoringPanel({ lessonId, textId, textLimit = DEFAULT_LESSO
   const translationsDirty = Object.values(dirtyTranslations).some(Boolean);
   const explanationDirty = Object.values(explanationsDirty).some(Boolean);
   const savingVocabulary = wordAudioBusy || mutations.setSelection.isPending || mutations.setTranslations.isPending || mutations.importVocabulary.isPending;
-  const busy = sentenceBreaksDirty || explanationDirty || mutations.saveSentenceExplanation.isPending || wordAudioBusy || importDirty || phraseDirty || mutations.importVocabulary.isPending || textDirty || generating || mutations.saveContentRevision.isPending || mutations.setSelection.isPending || mutations.setTranslations.isPending || Object.values(dirtyTranslations).some(Boolean);
+  const busy = sentenceDirty || explanationDirty || mutations.saveSentenceExplanation.isPending || savingVocabulary ||
+    importDirty || phraseDirty || textDirty || generating || mutations.saveContentRevision.isPending || translationsDirty;
 
   useEffect(() => {
     onBusyChange?.(textId, busy);
@@ -86,16 +88,17 @@ export function TextAuthoringPanel({ lessonId, textId, textLimit = DEFAULT_LESSO
       <summary className="cursor-pointer text-sm font-semibold text-slate-800 focus-visible:outline-brand-500">Source text <span className="ml-2 font-normal text-slate-600">{text.length.toLocaleString()} / {textLimit.toLocaleString()} characters</span></summary>
       <div className="mt-3">
       <label htmlFor={`text-${textId}`} className="text-sm font-medium text-slate-700">Full text</label>
-      <textarea id={`text-${textId}`} value={text} maxLength={textLimit} onChange={event => setDraftText(event.target.value)} rows={5} disabled={generating || savingVocabulary || importDirty || phraseDirty || explanationDirty || mutations.saveSentenceExplanation.isPending}
+      <textarea id={`text-${textId}`} value={text} aria-invalid={text.length > textLimit} onChange={event => setDraftText(event.target.value)} rows={5} disabled={sentenceDirty || mutations.saveContentRevision.isPending || generating || savingVocabulary || importDirty || phraseDirty || explanationDirty || mutations.saveSentenceExplanation.isPending}
         className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+      {textDirty ? <TextLimitNotice length={text.length} limit={textLimit} /> : null}
       <div className="mt-2 flex flex-wrap items-center gap-3">
-        <button type="button" onClick={() => void run(async () => { await mutations.saveContentRevision.mutateAsync(text); })} disabled={!textDirty || !text.trim() || text.length > textLimit || generating || mutations.saveContentRevision.isPending || savingVocabulary || translationsDirty || importDirty || phraseDirty}
+        <button type="button" onClick={() => void run(async () => { await mutations.saveContentRevision.mutateAsync(text); setDraftText(null); })} disabled={!textDirty || !text.trim() || text.length > textLimit || generating || mutations.saveContentRevision.isPending || savingVocabulary || translationsDirty || importDirty || phraseDirty}
           className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
           {mutations.saveContentRevision.isPending ? 'Saving…' : 'Save text'}
         </button>
         {textDirty ? <span className="text-xs text-amber-800">Unsaved text changes</span> : null}
       </div>
-      {workspace.narration ? <p className="mt-2 text-xs text-slate-500">Matching sentence recordings are reused. Word selections and translations carry forward when the source text is the same.</p> : null}
+      {workspace.narration ? <p className="mt-2 text-xs text-slate-500">Matching sentence recordings are reused. Unchanged words and phrases keep their translations.</p> : null}
       {!workspace.audioGenerationConfigured ? <p className="mt-2 text-sm text-amber-800">Sentence audio generation is not configured. Contact your administrator.</p> : null}
       </div>
     </details>
@@ -108,11 +111,19 @@ export function TextAuthoringPanel({ lessonId, textId, textLimit = DEFAULT_LESSO
       actionsDisabled={explanationDirty || mutations.saveSentenceExplanation.isPending}
       disabled={textDirty || generating || mutations.saveSentencePlan.isPending || mutations.saveContentRevision.isPending || savingVocabulary || translationsDirty || importDirty || phraseDirty}
       audioDisabled={!workspace.audioGenerationConfigured}
+      textLimit={textLimit}
+      onSaveText={async (updatedText, sentenceEndOffsets) => {
+        await mutations.saveContentRevision.mutateAsync({
+          text: updatedText, sentenceEndOffsets, expectedDraftVersion: workspace.draftVersion,
+          sourceLanguage: workspace.contentRevision!.sourceLanguage,
+        });
+        setDraftText(null);
+      }}
       onSave={async ends => { await mutations.saveSentencePlan.mutateAsync({ contentRevisionId: workspace.contentRevision!.id, expectedDraftVersion: workspace.draftVersion, sentenceEndOffsets: ends }); }}
       onSaveExplanation={async (sentenceId, explanation, showToLearners) => { await mutations.saveSentenceExplanation.mutateAsync({ contentRevisionId: workspace.contentRevision!.id, expectedDraftVersion: workspace.draftVersion, sentenceId, explanation, showToLearners }); }}
       onExplanationDirtyChange={onExplanationDirty}
       onRepair={index => void run(async () => { const result = await mutations.requestTimingRepair.mutateAsync({ contentRevisionId: workspace.contentRevision!.id, expectedDraftVersion: workspace.draftVersion, sentenceIndex: index }); setJobId(result.job.id); })}
-      onDirtyChange={setSentenceBreaksDirty} onGenerate={(ends, index, regenerate) => void run(() => saveAndGenerate(ends, index, regenerate))} />
+      onDirtyChange={setSentenceDirty} onGenerate={(ends, index, regenerate) => void run(() => saveAndGenerate(ends, index, regenerate))} />
     {workspace.timingRepairAvailable ? <div className="flex flex-wrap items-center gap-3">
       <button type="button" disabled={busy} onClick={() => void run(async () => { const result = await mutations.requestTimingRepair.mutateAsync({ contentRevisionId: workspace.contentRevision!.id, expectedDraftVersion: workspace.draftVersion }); setJobId(result.job.id); })}
         className="rounded-md border border-slate-300 px-3 py-2 text-sm">Repair saved timings</button>
@@ -123,14 +134,17 @@ export function TextAuthoringPanel({ lessonId, textId, textLimit = DEFAULT_LESSO
     {actionError ? <p role="alert" className="text-sm text-rose-700">{actionError}</p> : null}
     <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4">
       <div><h3 className="text-base font-semibold text-slate-900">Learning words &amp; phrases</h3><p className="mt-1 text-sm text-slate-600">Choose from the text, then add Armenian translations.</p></div>
-      <button type="button" onClick={() => setImportOpen(true)} disabled={!occurrencesQuery.data || textDirty || generating || savingVocabulary || translationsDirty || phraseDirty || explanationDirty || mutations.saveSentenceExplanation.isPending || importOpen}
+      <button type="button" onClick={() => setImportOpen(true)} disabled={!occurrencesQuery.data || busy || importOpen}
         className="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Import words &amp; translations</button>
     </div>
-    {importOpen && occurrencesQuery.data ? <fieldset className="min-w-0" disabled={textDirty || generating || translationsDirty}>
+    {importOpen && occurrencesQuery.data ? <fieldset className="min-w-0" disabled={sentenceDirty || textDirty || generating || translationsDirty}>
       <VocabularyImport key={alignmentId} data={occurrencesQuery.data} pending={mutations.importVocabulary.isPending} onDirtyChange={setImportDirty}
         onClose={() => { setImportOpen(false); setImportDirty(false); }} onImport={input => mutations.importVocabulary.mutateAsync(input)} />
     </fieldset> : null}
-    <fieldset disabled={wordAudioBusy || textDirty || generating || mutations.saveContentRevision.isPending || mutations.importVocabulary.isPending || importDirty || explanationDirty || mutations.saveSentenceExplanation.isPending} className="grid min-w-0 gap-6 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
+    {occurrencesQuery.data?.occurrences.some(word => word.selected) ? <VocabularyAudioControls lessonId={lessonId} textId={textId} draftVersion={workspace.draftVersion}
+      activeJobId={workspace.activeVocabularyJobId} onBusyChange={setWordAudioBusy}
+      disabled={busy} /> : null}
+    <fieldset disabled={sentenceDirty || wordAudioBusy || textDirty || generating || mutations.saveContentRevision.isPending || mutations.importVocabulary.isPending || importDirty || explanationDirty || mutations.saveSentenceExplanation.isPending} className="grid min-w-0 gap-6 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
       <section aria-label="Lesson text" className="min-w-0">
         <h4 className="mb-3 text-sm font-semibold text-slate-800">Text</h4>
         <div className="max-h-[40rem] overflow-y-auto overscroll-contain [contain:layout_paint] pr-2">
@@ -148,17 +162,14 @@ export function TextAuthoringPanel({ lessonId, textId, textLimit = DEFAULT_LESSO
         </div>
       </section>
       <section aria-label="Selected words and translations" className="min-w-0">
-        <h4 className="mb-3 text-sm font-semibold text-slate-800">Armenian translations</h4>
-        <TextVocabularyEditor key={alignmentId ?? 'empty'} selectedOccurrences={occurrencesQuery.data ? learningOccurrences(occurrencesQuery.data) : []}
+        <h4 className="mb-3 text-sm font-semibold text-slate-800">Translations &amp; audio</h4>
+        <TextVocabularyEditor audioLocation={{ lessonId, textId }} audioDisabled={busy} key={alignmentId ?? 'empty'} selectedOccurrences={occurrencesQuery.data ? learningOccurrences(occurrencesQuery.data) : []}
           sentences={occurrencesQuery.data?.sentences ?? []} focusedOccurrenceId={focusedId} focusRequest={focusRequest}
           onRemove={id => void run(() => toggle(id, false))} isSelecting={mutations.setSelection.isPending}
           onSaveTranslation={(id, translation) => void run(() => saveTranslation(id, translation))}
           savingEntryId={savingEntryId} onDirtyChange={onTranslationDirty} />
       </section>
     </fieldset>
-    {occurrencesQuery.data ? <VocabularyAudioControls lessonId={lessonId} textId={textId} draftVersion={workspace.draftVersion}
-      activeJobId={workspace.activeVocabularyJobId} onBusyChange={setWordAudioBusy}
-      disabled={textDirty || generating || mutations.saveContentRevision.isPending || mutations.setSelection.isPending || mutations.setTranslations.isPending || mutations.importVocabulary.isPending || translationsDirty || importDirty || phraseDirty || explanationDirty || mutations.saveSentenceExplanation.isPending || !readinessQuery.data?.readiness.selectedCount || !!readinessQuery.data?.readiness.selectedMissingTranslationCount} /> : null}
     <TextReadinessPanel readiness={readinessQuery.data?.readiness} />
   </section>;
 }
