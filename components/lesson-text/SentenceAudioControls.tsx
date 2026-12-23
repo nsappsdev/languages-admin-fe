@@ -1,7 +1,10 @@
 'use client';
 import { useEffect, useId, useState } from 'react';
 import type { SentenceExplanation, SentenceRecording } from '../../lib/textAuthoringTypes';
+import { TextLimitNotice } from './TextLimitNotice';
 import { RecordingPreview } from '../vocabulary/RecordingPreview';
+
+const MAX_SENTENCE_CHARACTERS = 5000;
 
 function sentenceEnds(text: string) {
   if (!text.trim()) return [];
@@ -63,7 +66,7 @@ function ExplanationEditor({ index, saved, disabled, onSave, onDirtyChange }: {
   </div>;
 }
 
-export function SentenceAudioControls({ text, unsavedText, recordings, plannedEnds, explanations, disabled, actionsDisabled, audioDisabled, onSave, onSaveExplanation, onGenerate, onRepair, onDirtyChange, onExplanationDirtyChange }: {
+export function SentenceAudioControls({ text, unsavedText, recordings, plannedEnds, explanations, disabled, actionsDisabled, audioDisabled, onSave, onSaveText, textLimit, onSaveExplanation, onGenerate, onRepair, onDirtyChange, onExplanationDirtyChange }: {
   text: string;
   recordings: SentenceRecording[];
   unsavedText?: boolean;
@@ -71,6 +74,8 @@ export function SentenceAudioControls({ text, unsavedText, recordings, plannedEn
   explanations?: SentenceExplanation[];
   audioDisabled?: boolean;
   onSave: (endOffsets: number[]) => Promise<void>;
+  onSaveText?: (text: string, ends: number[]) => Promise<void>;
+  textLimit?: number;
   onSaveExplanation?: SaveExplanation;
   disabled: boolean;
   actionsDisabled?: boolean;
@@ -83,21 +88,45 @@ export function SentenceAudioControls({ text, unsavedText, recordings, plannedEn
   const initialEnds = plannedEnds ?? (recordings.length
     ? recordings.map((sentence, index) => index === recordings.length - 1 ? text.length : sentence.charEnd)
     : sentenceEnds(text));
+  const [edit, setEdit] = useState<{ index: number; value: string } | null>(null);
+  const [saving, setSaving] = useState(false);
   const [editedEnds, setEditedEnds] = useState<number[] | null>(null);
   const [splitAt, setSplitAt] = useState<{ index: number; offset: number } | null>(null);
   const [saveError, setSaveError] = useState('');
   const [preview, setPreview] = useState<string | null>(null);
   const ends = editedEnds ?? initialEnds;
   const dirty = editedEnds !== null && JSON.stringify(editedEnds) !== JSON.stringify(initialEnds);
-  useEffect(() => { onDirtyChange(dirty); return () => onDirtyChange(false); }, [dirty, onDirtyChange]);
+  const editing = edit !== null;
+  const locked = disabled || actionsDisabled || editing;
+  useEffect(() => { onDirtyChange(dirty || editing); return () => onDirtyChange(false); }, [dirty, editing, onDirtyChange]);
   const spans = ends.map((end, index) => {
     const start = ends[index - 1] ?? 0;
     const raw = text.slice(start, end);
     return { text: raw.trim(), charStart: start + raw.length - raw.trimStart().length, charEnd: end - (raw.length - raw.trimEnd().length) };
   });
+  const changed = edit && spans[edit.index];
+  const replacement = edit?.value.trim() ?? '';
+  const delta = changed ? replacement.length - changed.text.length : 0;
+  const canSave = changed && replacement !== changed.text && /[\p{L}\p{N}]/u.test(replacement)
+    && (textLimit === undefined || text.length + delta <= textLimit);
+  async function saveWording() {
+    if (!onSaveText || !edit || !changed || !canSave || saving) return;
+    setSaving(true);
+    setSaveError('');
+    try {
+      const source = text.slice(0, changed.charStart) + replacement + text.slice(changed.charEnd);
+      const offsets = ends.map((end, i) => i < edit.index ? end : end + delta);
+      await onSaveText(source, offsets);
+      setEdit(null);
+      setEditedEnds(null);
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : 'Unable to save sentence.');
+    } finally { setSaving(false); }
+  }
   const matched = spans.map(span => recordings.find(item =>
     item.charStart === span.charStart && item.charEnd === span.charEnd && item.text === span.text));
   const missing = matched.filter(item => !item?.assetId).length;
+  const oversized = spans.some((span, i) => !matched[i]?.assetId && span.text.length > MAX_SENTENCE_CHARACTERS);
   const batchLabel = dirty ? 'Prepare updated sentence audio'
     : missing === 0 ? 'Use saved recordings'
     : missing === spans.length ? 'Generate all sentences'
@@ -108,51 +137,78 @@ export function SentenceAudioControls({ text, unsavedText, recordings, plannedEn
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div><h3 className="text-base font-semibold text-slate-900">Sentence audio</h3>
         <p className="mt-1 text-sm text-slate-600">Review {spans.length} {spans.length === 1 ? 'sentence' : 'sentences'}. {dirty ? 'Save sentence breaks to check for matching recordings.' : `${spans.length - missing} recorded · ${missing} missing`}</p></div>
-      {dirty ? <button type="button" disabled={disabled || actionsDisabled} onClick={() => { setEditedEnds(null); setSplitAt(null); }} className={buttonClass}>Reset sentence breaks</button> : null}
+      {dirty ? <button type="button" disabled={locked} onClick={() => { setEditedEnds(null); setSplitAt(null); setSaveError(''); }} className={buttonClass}>Reset sentence breaks</button> : null}
     </div>
-    <p className="text-xs text-slate-500">To split a sentence, place the cursor between words below. Use Join next to combine two sentences. Edit wording in Full text.</p>
+    <p className="text-xs text-slate-500">Edit a sentence below and save it before generating audio. To split, place the cursor between words. Use Join next to combine sentences.</p>
     <ol className="max-h-96 divide-y divide-slate-200 overflow-y-auto rounded-md border border-slate-200">
       {spans.map((span, index) => {
         const recording = matched[index];
+        const active = edit?.index === index;
+        const value = active ? edit.value : span.text;
+        const tooLong = value.trim().length > MAX_SENTENCE_CHARACTERS;
         let status = dirty ? 'Check after saving' : 'Needs audio';
         if (recording?.assetId) status = recording.alignmentIssue ? 'Timing needs review' : 'Ready';
         if (recording?.generationError) status = recording.assetId ? 'Previous recording available' : 'Generation failed';
+        if (active) status = 'Unsaved changes';
         const regenerate = Boolean(recording?.assetId || recording?.requiresRegeneration);
         const offset = splitAt?.index === index ? splitAt.offset : -1;
         const canSplit = offset > span.charStart && offset < span.charEnd &&
           /\s/.test(text[offset - 1] ?? '') && /[\p{L}\p{N}]/u.test(text.slice(span.charStart, offset)) && /[\p{L}\p{N}]/u.test(text.slice(offset, span.charEnd));
         return <li key={`${span.charStart}-${span.charEnd}`} className="space-y-2 p-3">
           <label htmlFor={`${id}-${index}`} className="text-xs font-semibold text-slate-600">Sentence {index + 1} · {status}</label>
-          <textarea id={`${id}-${index}`} readOnly value={span.text} rows={2} disabled={disabled}
+          <textarea id={`${id}-${index}`} value={value} rows={2}
+            disabled={disabled || actionsDisabled || saving || (editing && !active)}
+            onChange={event => {
+              const next = event.target.value;
+              setSaveError('');
+              setSplitAt(null);
+              setPreview(null);
+              setEdit(next === span.text ? null : { index, value: next });
+            }}
             onSelect={event => setSplitAt({ index, offset: span.charStart + event.currentTarget.selectionStart })}
-            className="w-full resize-y rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-sm focus-visible:outline-brand-500" />
-          <div className="flex flex-wrap gap-2">
-            <button type="button" disabled={disabled || actionsDisabled || !canSplit} onClick={() => { setEditedEnds([...ends.slice(0, index), offset, ...ends.slice(index)]); setSplitAt(null); }}
+            className="w-full resize-y rounded-md border border-slate-300 bg-white px-2 py-1 text-sm focus-visible:outline-brand-500" />
+          {active ? <>
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" disabled={disabled || saving || !canSave} onClick={() => void saveWording()}
+                className={buttonClass + ' bg-slate-900 text-white'}>{saving ? 'Saving…' : 'Save sentence'}</button>
+              <button type="button" disabled={saving} onClick={() => { setEdit(null); setSplitAt(null); setSaveError(''); }}
+                className={buttonClass}>Cancel</button>
+              {dirty ? <span className="text-xs text-slate-600">Saving also keeps your new sentence breaks.</span> : null}
+            </div>
+            {!/[\p{L}\p{N}]/u.test(replacement) ? <p role="alert" className="text-sm text-rose-700">Enter a word or remove the sentence in Full text.</p> : null}
+            {textLimit !== undefined ? <TextLimitNotice length={text.length + delta} limit={textLimit} /> : null}
+            {saveError ? <p role="alert" className="text-sm text-rose-700">{saveError}</p> : null}
+          </> : <div className="flex flex-wrap gap-2">
+            <button type="button" disabled={locked || !canSplit} onClick={() => { setEditedEnds([...ends.slice(0, index), offset, ...ends.slice(index)]); setSplitAt(null); }}
               aria-label={`Split sentence ${index + 1} at cursor`} className={buttonClass}>Split at cursor</button>
-            {index < spans.length - 1 ? <button type="button" disabled={disabled || actionsDisabled} onClick={() => { setEditedEnds(ends.filter((_, position) => position !== index)); setSplitAt(null); }}
+            {index < spans.length - 1 ? <button type="button" disabled={locked} onClick={() => { setEditedEnds(ends.filter((_, position) => position !== index)); setSplitAt(null); }}
               aria-label={`Join sentence ${index + 1} with next`} className={buttonClass}>Join next</button> : null}
             {recording?.assetId ? <button type="button" onClick={() => setPreview(preview === recording.assetId ? null : recording.assetId)}
               aria-label={`Listen to sentence ${index + 1}`} className={buttonClass}>{preview === recording.assetId ? 'Close preview' : 'Listen'}</button> : null}
-            {recording?.alignmentIssue && onRepair ? <button type="button" disabled={disabled || actionsDisabled || dirty || recording.canRepair === false}
+            {recording?.alignmentIssue && onRepair ? <button type="button" disabled={locked || dirty || recording.canRepair === false}
               onClick={() => onRepair(index)} aria-label={`Repair timings for sentence ${index + 1}`} className={buttonClass}>Repair timings</button> : null}
-            <button type="button" disabled={disabled || actionsDisabled || audioDisabled} onClick={() => onGenerate(ends, index, regenerate)}
+            <button type="button" disabled={locked || audioDisabled || tooLong} onClick={() => onGenerate(ends, index, regenerate)}
               aria-label={`${regenerate ? 'Regenerate' : 'Generate'} sentence ${index + 1}`} className={buttonClass}>{regenerate ? 'Regenerate sentence' : 'Generate sentence'}</button>
-          </div>
+          </div>}
+          {tooLong ? <p role="alert" className="text-sm text-amber-800">
+            Sentence {index + 1} has {value.trim().length.toLocaleString()} characters. Split it before generating audio.
+            {' '}Each sentence can have up to {MAX_SENTENCE_CHARACTERS.toLocaleString()} characters.
+          </p> : null}
           {recording?.generationError ? <p className="break-words text-sm text-rose-700">{recording.generationError}</p> : null}
           {recording?.requiresRegeneration ? <p className="text-sm text-amber-800">Check ElevenLabs history before regenerating. A new request may use credits again.</p> : null}
           {recording?.alignmentIssue ? <p className="text-sm text-amber-800">{recording.alignmentIssue} {recording.repairError ?? 'The recording is saved. Repair timings keeps the same audio.'}</p> : null}
           {recording?.assetId && preview === recording.assetId ? <RecordingPreview key={recording.assetId} assetId={recording.assetId} word={`sentence ${index + 1}`} /> : null}
           {onSaveExplanation ? <ExplanationEditor index={index} saved={explanations?.find(item => item.sentenceId === `sentence-${index}` && item.charStart === span.charStart && item.charEnd === span.charEnd)}
-            disabled={disabled || dirty} onSave={onSaveExplanation} onDirtyChange={onExplanationDirtyChange} /> : null}
+            disabled={disabled || dirty || editing} onSave={onSaveExplanation} onDirtyChange={onExplanationDirtyChange} /> : null}
         </li>;
       })}
     </ol>
     <div className="flex flex-wrap gap-3">
-    {dirty ? <button type="button" disabled={disabled || actionsDisabled} onClick={() => { setSaveError(''); void onSave(ends).then(() => setEditedEnds(null)).catch(error => setSaveError(error instanceof Error ? error.message : 'Unable to save sentence breaks.')); }} className={buttonClass}>Save sentence breaks</button> : null}
-    <button type="button" disabled={disabled || actionsDisabled || audioDisabled || !spans.length} onClick={() => onGenerate(ends)}
+    {dirty ? <button type="button" disabled={locked} onClick={() => { setSaveError(''); void onSave(ends).then(() => setEditedEnds(null)).catch(error => setSaveError(error instanceof Error ? error.message : 'Unable to save sentence breaks.')); }} className={buttonClass}>Save sentence breaks</button> : null}
+    <button type="button" disabled={locked || audioDisabled || !spans.length || oversized} onClick={() => onGenerate(ends)}
       className="rounded-md bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{batchLabel}</button>
     </div>
-    {saveError ? <p role="alert" className="text-sm text-rose-700">{saveError}</p> : null}
-    <p className="text-xs text-slate-500">Preparation reuses matching recordings and checks their timings automatically. Timing repair keeps the audio and may use ElevenLabs alignment credits. Generating or regenerating audio uses speech credits.</p>
+    {!editing && saveError ? <p role="alert" className="text-sm text-rose-700">{saveError}</p> : null}
+    <p className="text-xs text-slate-500">Editing a sentence keeps its neighbors’ recordings. New recordings use the same voice as the rest of this text. Timing repair keeps the audio and may use ElevenLabs alignment credits. Generating or regenerating audio uses speech credits.</p>
   </section>;
 }

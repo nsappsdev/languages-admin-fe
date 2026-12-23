@@ -16,7 +16,7 @@ jest.mock('../../../../../hooks/useApiClient', () => ({
 }));
 
 jest.mock('../../../../../hooks/useSettings', () => ({
-  useSettings: () => ({ data: { settings: { maxLessonTextCharacters: 6000 } } }),
+  useSettings: () => ({ data: { settings: { maxLessonTextCharacters: 20000 } } }),
 }));
 
 const NewLessonPage = require('./page').default;
@@ -59,13 +59,17 @@ describe('NewLessonPage', () => {
     expect(pushMock).toHaveBeenCalledWith('/dashboard/lessons/lesson-1');
   });
 
-  it('uses the configured limit to accept a text longer than 5000 characters', async () => {
+  it('keeps an oversized paste intact and accepts exactly 20,000 characters', async () => {
     requestMock.mockResolvedValue({ lesson: { id: 'lesson-1' } });
     render(<NewLessonPage />);
     fireEvent.change(screen.getByRole('textbox', { name: 'Title' }), { target: { value: 'Long lesson' } });
     const input = screen.getByRole('textbox', { name: 'Text' });
-    expect(input).toHaveAttribute('maxlength', '6000');
-    const text = 'A phrase. '.repeat(550);
+    expect(input).not.toHaveAttribute('maxlength');
+    const text = 'A phrase. '.repeat(2000);
+    fireEvent.change(input, { target: { value: text + 'x' } });
+    expect(input).toHaveValue(text + 'x');
+    expect(screen.getByRole('alert')).toHaveTextContent('1 character over the limit');
+    expect(screen.getByRole('button', { name: 'Create lesson' })).toBeDisabled();
     fireEvent.change(input, { target: { value: text } });
     fireEvent.click(screen.getByRole('button', { name: 'Create lesson' }));
     await waitFor(() => expect(pushMock).toHaveBeenCalledWith('/dashboard/lessons/lesson-1'));

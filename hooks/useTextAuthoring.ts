@@ -51,9 +51,10 @@ export function useTextAuthoringMutations(lessonId: string, textId: string) {
   const queryClient = useQueryClient();
 
   const invalidateWorkspace = () => {
-    queryClient.invalidateQueries({ queryKey: ['text-workspace', lessonId, textId] });
+    const refreshed = queryClient.invalidateQueries({ queryKey: ['text-workspace', lessonId, textId] });
     queryClient.invalidateQueries({ queryKey: ['text-readiness', lessonId, textId] });
     queryClient.invalidateQueries({ queryKey: ['lesson', lessonId] });
+    return refreshed;
   };
   const invalidateSelectionState = () => {
     queryClient.invalidateQueries({ queryKey: ['text-workspace', lessonId, textId] });
@@ -63,10 +64,10 @@ export function useTextAuthoringMutations(lessonId: string, textId: string) {
   };
 
   const saveContentRevision = useMutation({
-    mutationFn: (text: string) =>
+    mutationFn: (input: string | { text: string; sentenceEndOffsets: number[]; expectedDraftVersion: number; sourceLanguage: string }) =>
       request<{ revision: TextContentRevision; textVersion: number }>(
         `/admin/lessons/${lessonId}/texts/${textId}/content-revisions`,
-        { method: 'POST', body: JSON.stringify({ text, sourceLanguage: 'en' }) },
+        { method: 'POST', body: JSON.stringify(typeof input === 'string' ? { text: input, sourceLanguage: 'en' } : input) },
       ),
     onSuccess: invalidateWorkspace,
   });
