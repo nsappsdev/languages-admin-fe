@@ -23,3 +23,8 @@ it('points to the exact recording with invalid timing', () => {
     { target: 'sentences', index: 1, label: 'Review timing for sentence 2' },
   ]);
 });
+
+it('does not recommend sentence generation for a valid full-track narration with missing vocabulary', () => {
+  const readiness = { ...pending, narrationValid: true, alignmentStatus: 'OK' as const, selectedMissingTranslationCount: 1 };
+  expect(readinessIssues(readiness, [split, split], []).map(issue => issue.target)).toEqual(['translation', 'clips']);
+});
