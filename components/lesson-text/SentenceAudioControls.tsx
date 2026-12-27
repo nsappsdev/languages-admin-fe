@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { SentenceExplanation, SentenceRecording } from '../../lib/textAuthoringTypes';
 import { TextLimitNotice } from './TextLimitNotice';
 import { RecordingPreview } from '../vocabulary/RecordingPreview';
@@ -40,7 +40,7 @@ function ExplanationEditor({ index, saved, disabled, onSave, onDirtyChange }: {
   useEffect(() => { onDirtyChange?.(sentenceId, dirty); return () => onDirtyChange?.(sentenceId, false); }, [sentenceId, dirty, onDirtyChange]);
   return <div className="space-y-1">
     <label htmlFor={`explanation-${sentenceId}`} className="text-xs font-semibold text-slate-600">Explanation for sentence {index + 1}</label>
-    <textarea id={`explanation-${sentenceId}`} aria-label={`Explanation for sentence ${index + 1}`} value={value}
+    <textarea id={`explanation-${sentenceId}`} aria-label={`Explanation for sentence ${index + 1}`} value={value} data-dirty={dirty || undefined}
       maxLength={5000} rows={2} disabled={disabled || pending} placeholder="Explain the meaning or context of this sentence"
       onChange={event => setValue(event.target.value)} className="w-full resize-y rounded-md border border-slate-300 px-2 py-1 text-sm" />
     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -66,7 +66,7 @@ function ExplanationEditor({ index, saved, disabled, onSave, onDirtyChange }: {
   </div>;
 }
 
-export function SentenceAudioControls({ text, unsavedText, recordings, plannedEnds, explanations, disabled, actionsDisabled, audioDisabled, onSave, onSaveText, textLimit, onSaveExplanation, onGenerate, onRepair, onDirtyChange, onExplanationDirtyChange }: {
+interface SentenceAudioProps {
   text: string;
   recordings: SentenceRecording[];
   unsavedText?: boolean;
@@ -83,6 +83,27 @@ export function SentenceAudioControls({ text, unsavedText, recordings, plannedEn
   onRepair?: (sentenceIndex: number) => void;
   onDirtyChange: (dirty: boolean) => void;
   onExplanationDirtyChange?: (sentenceId: string, dirty: boolean) => void;
+}
+
+export function SentenceAudioControls(props: SentenceAudioProps) {
+  // A newly saved plan must reset local drafts, but keep this text's scroll position.
+  const scrollTop = useRef(0);
+  const keepPosition = useCallback((list: HTMLOListElement | null) => {
+    if (!list) return;
+    list.scrollTop = scrollTop.current;
+    // Saving below the list can put its first visible row behind the sticky header.
+    const header = document.querySelector('[data-publish-header]');
+    const bounds = list.getBoundingClientRect();
+    if (scrollTop.current && header && bounds.bottom > 0 && bounds.top < header.getBoundingClientRect().bottom) {
+      list.scrollIntoView?.({ block: 'center' });
+    }
+    return () => { scrollTop.current = list.scrollTop; };
+  }, []);
+  return <SentenceEditor key={JSON.stringify([props.text, props.plannedEnds])} {...props} listRef={keepPosition} />;
+}
+
+function SentenceEditor({ listRef, text, unsavedText, recordings, plannedEnds, explanations, disabled, actionsDisabled, audioDisabled, onSave, onSaveText, textLimit, onSaveExplanation, onGenerate, onRepair, onDirtyChange, onExplanationDirtyChange }: SentenceAudioProps & {
+  listRef: React.RefCallback<HTMLOListElement>;
 }) {
   const id = useId();
   const initialEnds = plannedEnds ?? (recordings.length
@@ -140,7 +161,7 @@ export function SentenceAudioControls({ text, unsavedText, recordings, plannedEn
       {dirty ? <button type="button" disabled={locked} onClick={() => { setEditedEnds(null); setSplitAt(null); setSaveError(''); }} className={buttonClass}>Reset sentence breaks</button> : null}
     </div>
     <p className="text-xs text-slate-500">Edit a sentence below and save it before generating audio. To split, place the cursor between words. Use Join next to combine sentences.</p>
-    <ol className="max-h-96 divide-y divide-slate-200 overflow-y-auto rounded-md border border-slate-200">
+    <ol ref={listRef} className="scroll-mt-32 max-h-96 overscroll-contain [overflow-anchor:none] divide-y divide-slate-200 overflow-y-auto rounded-md border border-slate-200">
       {spans.map((span, index) => {
         const recording = matched[index];
         const active = edit?.index === index;
@@ -154,9 +175,9 @@ export function SentenceAudioControls({ text, unsavedText, recordings, plannedEn
         const offset = splitAt?.index === index ? splitAt.offset : -1;
         const canSplit = offset > span.charStart && offset < span.charEnd &&
           /\s/.test(text[offset - 1] ?? '') && /[\p{L}\p{N}]/u.test(text.slice(span.charStart, offset)) && /[\p{L}\p{N}]/u.test(text.slice(offset, span.charEnd));
-        return <li key={`${span.charStart}-${span.charEnd}`} className="space-y-2 p-3">
+        return <li key={span.charStart} data-sentence-index={index} className="space-y-2 p-3">
           <label htmlFor={`${id}-${index}`} className="text-xs font-semibold text-slate-600">Sentence {index + 1} · {status}</label>
-          <textarea id={`${id}-${index}`} value={value} rows={2}
+          <textarea id={`${id}-${index}`} data-dirty={active || undefined} value={value} rows={2}
             disabled={disabled || actionsDisabled || saving || (editing && !active)}
             onChange={event => {
               const next = event.target.value;
@@ -204,7 +225,7 @@ export function SentenceAudioControls({ text, unsavedText, recordings, plannedEn
       })}
     </ol>
     <div className="flex flex-wrap gap-3">
-    {dirty ? <button type="button" disabled={locked} onClick={() => { setSaveError(''); void onSave(ends).then(() => setEditedEnds(null)).catch(error => setSaveError(error instanceof Error ? error.message : 'Unable to save sentence breaks.')); }} className={buttonClass}>Save sentence breaks</button> : null}
+    {dirty ? <button type="button" data-dirty="true" disabled={locked} onClick={() => { setSaveError(''); void onSave(ends).then(() => setEditedEnds(null)).catch(error => setSaveError(error instanceof Error ? error.message : 'Unable to save sentence breaks.')); }} className={buttonClass}>Save sentence breaks</button> : null}
     <button type="button" disabled={locked || audioDisabled || !spans.length || oversized} onClick={() => onGenerate(ends)}
       className="rounded-md bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{batchLabel}</button>
     </div>

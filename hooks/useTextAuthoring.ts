@@ -64,10 +64,10 @@ export function useTextAuthoringMutations(lessonId: string, textId: string) {
   };
 
   const saveContentRevision = useMutation({
-    mutationFn: (input: string | { text: string; sentenceEndOffsets: number[]; expectedDraftVersion: number; sourceLanguage: string }) =>
+    mutationFn: (input: { text: string; sentenceEndOffsets?: number[]; expectedDraftVersion: number; sourceLanguage: string }) =>
       request<{ revision: TextContentRevision; textVersion: number }>(
         `/admin/lessons/${lessonId}/texts/${textId}/content-revisions`,
-        { method: 'POST', body: JSON.stringify(typeof input === 'string' ? { text: input, sourceLanguage: 'en' } : input) },
+        { method: 'POST', body: JSON.stringify(input) },
       ),
     onSuccess: invalidateWorkspace,
   });

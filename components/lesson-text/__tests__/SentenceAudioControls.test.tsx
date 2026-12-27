@@ -139,3 +139,40 @@ it('keeps failed edits for retry and cancels without changing other sentences', 
   expect(screen.queryByText('Draft changed')).toBeNull();
   expect(screen.getByRole('button', { name: 'Generate sentence 2' })).toBeEnabled();
 });
+
+it('keeps the sentence list at the edited row across split, save, join, wording and recording refresh', async () => {
+  const text = 'One. Two. Three. Four. Five six. Seven.';
+  const props = { text, recordings: [], disabled: false, onSave: jest.fn().mockResolvedValue(undefined),
+    onSaveText: jest.fn().mockResolvedValue(undefined), onGenerate: jest.fn(), onDirtyChange: jest.fn() };
+  const { rerender } = render(<SentenceAudioControls {...props} />);
+  const list = () => screen.getByRole('list');
+  list().scrollTop = 680;
+  const row = screen.getByLabelText(/Sentence 5 ·/) as HTMLTextAreaElement;
+  row.setSelectionRange(5, 5);
+  fireEvent.select(row);
+  fireEvent.click(screen.getByRole('button', { name: 'Split sentence 5 at cursor' }));
+  expect(row).toHaveValue('Five');
+  expect(screen.getByLabelText(/Sentence 6 ·/)).toHaveValue('six.');
+  expect(list().scrollTop).toBe(680);
+  fireEvent.click(screen.getByRole('button', { name: 'Save sentence breaks' }));
+  await waitFor(() => expect(props.onSave).toHaveBeenCalledTimes(1));
+  rerender(<SentenceAudioControls {...props} plannedEnds={props.onSave.mock.calls[0][0]} />);
+  expect(list().scrollTop).toBe(680);
+  fireEvent.click(screen.getByRole('button', { name: 'Join sentence 5 with next' }));
+  const joined = screen.getByLabelText(/Sentence 5 ·/);
+  expect(joined).toHaveValue('Five six.');
+  expect(list().scrollTop).toBe(680);
+  fireEvent.change(joined, { target: { value: 'Five and six.' } });
+  expect(joined).toHaveAttribute('data-dirty', 'true');
+  fireEvent.click(screen.getByRole('button', { name: 'Save sentence' }));
+  await waitFor(() => expect(props.onSaveText).toHaveBeenCalledTimes(1));
+  const [updatedText, plannedEnds] = props.onSaveText.mock.calls[0];
+  const updated = { ...props, text: updatedText, plannedEnds };
+  rerender(<SentenceAudioControls {...updated} />);
+  expect(list().scrollTop).toBe(680);
+  expect(screen.getByLabelText(/Sentence 5 ·/)).toHaveValue('Five and six.');
+  rerender(<SentenceAudioControls {...updated} recordings={[
+    { text: 'One.', charStart: 0, charEnd: 4, assetId: 'a', startSample: 0, endSample: 200 },
+  ]} />);
+  expect(list().scrollTop).toBe(680);
+});

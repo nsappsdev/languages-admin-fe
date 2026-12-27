@@ -45,3 +45,17 @@ it('blocks publication of unsaved text and offers update/unpublish for an existi
   await waitFor(() => expect(screen.getByRole('button', { name: 'Update published lesson' })).toBeDisabled());
   expect(request).not.toHaveBeenCalled();
 });
+
+it('points to a hidden invalid title and clears the blocker when corrected', async () => {
+  setup();
+  const user = userEvent.setup();
+  await user.click(screen.getByText('Lesson details'));
+  const title = screen.getByLabelText('Title');
+  await user.clear(title);
+  await user.click(screen.getByText('Lesson details'));
+  expect(screen.getByRole('button', { name: 'Publish' })).toBeDisabled();
+  await user.click(screen.getByRole('button', { name: /characters for the title/ }));
+  expect(title).toHaveFocus();
+  await user.type(title, 'Fixed');
+  expect(screen.getByRole('button', { name: 'Publish' })).toBeEnabled();
+});

@@ -143,7 +143,7 @@ function createFakeServer() {
           selectedMissingTranslationCount: selected && !hasTranslation ? 1 : 0,
           selectedMissingClipCount: selected && !hasClip ? 1 : 0,
           eligibleEntryIds: selected && hasTranslation && hasClip ? ['entry-1'] : [],
-          canPublish: Boolean(state.narration) && (!selected || hasTranslation),
+          canPublish: Boolean(state.narration) && (!selected || (hasTranslation && hasClip)),
           readyForPublication: Boolean(state.narration) && (!selected || (hasTranslation && hasClip)),
           reasonCodes: !state.narration ? ['NARRATION_MISSING'] : !selected ? ['NO_WORDS_SELECTED'] : [],
         },
@@ -164,7 +164,7 @@ describe('TextAuthoringPanel', () => {
     global.fetch = fetchMock;
   });
 
-  it('saves and explicitly generates, selects one occurrence, and saves an Armenian translation without separate approval or clip actions', async () => {
+  it('saves and generates, then flags the missing audio for a newly selected word without launching a clip job', async () => {
     const server = createFakeServer();
     fetchMock.mockImplementation(((input: RequestInfo | URL, init?: RequestInit) => server.handle(String(input), init)) as typeof fetch);
     const onBusyChange = jest.fn();
@@ -182,13 +182,35 @@ describe('TextAuthoringPanel', () => {
     await user.click(screen.getByRole('button', { name: /save translation/i }));
     await waitFor(() => expect(server.state.entries['occ-1'].translations).toEqual([{ languageCode: 'hy', translation: 'բարեւ' }]));
     await waitFor(() => expect(onBusyChange).toHaveBeenLastCalledWith('item-1', false));
-    expect(await screen.findByText('Ready to publish')).toBeInTheDocument();
+    expect(await screen.findByText(/1 learning entry needs word audio/)).toBeInTheDocument();
+    expect(screen.queryByText('Ready to publish')).toBeNull();
     expect(screen.queryByRole('button', { name: /approve|extract/i })).toBeNull();
     expect(fetchMock.mock.calls.some(([url]) => /clip-jobs|releases/.test(String(url)))).toBe(false);
     const text = screen.getByRole('textbox', { name: 'Full text' });
     await user.type(text, ' Edited.');
     await waitFor(() => expect(onBusyChange).toHaveBeenLastCalledWith('item-1', true));
     expect(screen.getByRole('button', { name: /show occurrence/i })).toBeDisabled();
+  });
+
+  it('guides the author to a filtered translation and reports pending edits', async () => {
+    const server = createFakeServer();
+    fetchMock.mockImplementation(((input: RequestInfo | URL, init?: RequestInit) => server.handle(String(input), init)) as typeof fetch);
+    const report = jest.fn();
+    const user = userEvent.setup();
+    const panel = <TextAuthoringPanel lessonId="lesson-1" textId="item-1" onIssuesChange={report} />;
+    const { rerender } = render(panel, { wrapper: createWrapper() });
+    await user.click(await screen.findByRole('button', { name: 'Generate all sentences' }));
+    await user.click(await screen.findByRole('button', { name: /select occurrence "hello"/i }));
+    const translation = await screen.findByRole('textbox', { name: /translation for hello/i });
+    const jump = { target: 'translation' as const, wordId: 'occ-1', label: 'Add Armenian translation for “Hello” (1 missing)' };
+    await waitFor(() => expect(report).toHaveBeenLastCalledWith('item-1', expect.arrayContaining([jump])));
+    await user.type(screen.getByRole('searchbox'), 'absent');
+    expect(translation).not.toBeVisible();
+    rerender(React.cloneElement(panel, { jump }));
+    await waitFor(() => expect(translation).toHaveFocus());
+    expect(translation).toHaveAttribute('aria-invalid', 'true');
+    await user.type(translation, 'բարեւ');
+    await waitFor(() => expect(report).toHaveBeenLastCalledWith('item-1', [{ ...jump, label: 'Save translation for “Hello”' }]));
   });
 
   it('saves an admin explanation against the current sentence and reloads it', async () => {
