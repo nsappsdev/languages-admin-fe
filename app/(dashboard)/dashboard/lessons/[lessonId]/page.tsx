@@ -7,6 +7,7 @@ import { useLessonMutations } from '../../../../../hooks/useLessonMutations';
 import { useSettings } from '../../../../../hooks/useSettings';
 import { ApiError, useApiClient } from '../../../../../hooks/useApiClient';
 import { TextAuthoringPanel } from '../../../../../components/lesson-text/TextAuthoringPanel';
+import type { PublicationIssue } from '../../../../../components/lesson-text/publicationIssues';
 import { TextReadiness } from '../../../../../lib/textAuthoringTypes';
 import { DeleteLessonButton } from '../../../../../components/lessons/DeleteLessonButton';
 import { TextLimitNotice } from '../../../../../components/lesson-text/TextLimitNotice';
@@ -30,6 +31,22 @@ export default function LessonDetailPage() {
   const [openTexts, setOpenTexts] = useState<Record<string, boolean>>({});
   const [adding, setAdding] = useState(false);
   const [busyTexts, setBusyTexts] = useState<Record<string, boolean>>({});
+  const [issues, setIssues] = useState<Record<string, PublicationIssue[]>>({});
+  const [jump, setJump] = useState<{ id: string; issue: PublicationIssue }>();
+  const onIssuesChange = useCallback((id: string, next: PublicationIssue[]) => {
+    setIssues(previous => JSON.stringify(previous[id] ?? []) === JSON.stringify(next) ? previous : { ...previous, [id]: next });
+  }, []);
+  const showIssue = (id: string, issue: PublicationIssue) => {
+    setOpenTexts(previous => ({ ...previous, [id]: true }));
+    setJump({ id, issue: { ...issue } });
+  };
+  const showField = (id: string) => {
+    const field = document.getElementById(id);
+    const details = field?.closest('details');
+    if (details) details.open = true;
+    field?.focus({ preventScroll: true });
+    field?.scrollIntoView?.({ block: 'center' });
+  };
   const [publishing, setPublishing] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -67,7 +84,7 @@ export default function LessonDetailPage() {
         const errors = (failure.details as { texts?: TextError[] })?.texts ?? [];
         setTextErrors(errors);
         setOpenTexts(previous => ({ ...previous, ...Object.fromEntries(errors.map(issue => [issue.textId, true])) }));
-        if (errors[0]) document.getElementById(`text-card-${errors[0].textId}`)?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+        if (errors[0]) document.getElementById(`text-card-${errors[0].textId}`)?.scrollIntoView?.({ block: 'start' });
       }
       await refresh();
     } finally { setPublishing(false); }
@@ -78,9 +95,20 @@ export default function LessonDetailPage() {
     await updateLesson.mutateAsync({ lessonId, data: { items } });
   };
   const pending = updateLesson.isPending || createItem.isPending;
-  const unsaved = Object.values(busyTexts).some(Boolean) || !!newText.trim();
+  const blockers = lesson.items.flatMap((item, index) => (issues[item.id] ?? []).map(issue => ({
+    label: `Text ${index + 1} · ${issue.label}`, reveal: () => showIssue(item.id, issue),
+  })));
+  const titleLength = (title ?? lesson.title).trim().length;
+  if (titleLength < 2 || titleLength > 300) blockers.unshift({ label: 'Use 2–300 characters for the title', reveal: () => showField('lesson-title') });
+  if ((description ?? lesson.description ?? '').length > 5000) blockers.push({ label: 'Shorten description to 5,000 characters', reveal: () => showField('lesson-description') });
+  if (newText.trim()) blockers.push({ label: 'Add or cancel new text', reveal: () => showField('new-text') });
+  else if (!lesson.items.length) blockers.push({ label: 'Add a text to this lesson', reveal: () => {
+    setAdding(true);
+    requestAnimationFrame(() => showField('new-text'));
+  } });
+  const unsaved = lesson.items.some(item => busyTexts[item.id]) || blockers.length > 0;
   return <div className="mx-auto max-w-6xl space-y-5 pb-8">
-    <div className="sticky top-0 z-20 -mx-2 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50 px-2 py-3">
+    <div data-publish-header className="sticky top-0 z-20 -mx-2 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50 px-2 py-3">
       <div><h1 className="text-2xl font-semibold text-slate-900">{lesson.title}</h1><p className="mt-1 text-sm text-slate-500">{lesson.currentPublicationId ? 'Published' : 'Draft'} · {lesson.items.length} texts</p></div>
       <div className="flex flex-wrap items-center gap-2">
       <DeleteLessonButton lessonId={lessonId} title={lesson.title} disabled={publishing || pending} />
@@ -88,8 +116,12 @@ export default function LessonDetailPage() {
         {publishing ? 'Publishing…' : lesson.currentPublicationId ? 'Update published lesson' : 'Publish'}
       </button>
       </div>
+      {unsaved && <div role="status" className="flex max-h-28 w-full flex-wrap items-baseline gap-x-4 gap-y-1 overflow-y-auto rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950">
+        <strong>{blockers.length ? 'Before publishing' : 'Saving changes…'}</strong>
+        {blockers.map(({ label, reveal }) => <button key={label} type="button" onClick={reveal}
+          className="break-words text-left font-medium underline decoration-amber-600 underline-offset-2 hover:text-amber-700">{label}</button>)}
+      </div>}
     </div>
-    {unsaved ? <p role="status" className="text-sm text-amber-800">Save text and translation changes, and wait for audio generation to finish before publishing.</p> : null}
     {publishing ? <p role="status" className="text-sm text-slate-600">Checking sentence recordings, translations, and vocabulary audio…</p> : null}
     {message ? <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{message}</p> : null}
     {actionError ? <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-700">{actionError}</p> : null}
@@ -105,7 +137,7 @@ export default function LessonDetailPage() {
       {lesson.items.map((item, index) => {
         const issue = textErrors.find(e => e.textId === item.id);
         const isOpen = openTexts[item.id] ?? index === 0;
-        return <article id={`text-card-${item.id}`} key={item.id} aria-label={`Text ${index + 1}`} className={`space-y-4 rounded-xl border bg-white p-4 sm:p-5 ${issue ? 'border-rose-400 ring-1 ring-rose-200' : 'border-slate-200'}`}>
+        return <article id={`text-card-${item.id}`} key={item.id} aria-label={`Text ${index + 1}`} className={`scroll-mt-48 space-y-4 rounded-xl border bg-white p-4 sm:p-5 ${issue ? 'border-rose-400 ring-1 ring-rose-200' : issues[item.id]?.length ? 'border-amber-400' : 'border-slate-200'}`}>
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <h2 className="min-w-0 flex-1 text-base font-semibold"><button type="button" aria-expanded={isOpen} aria-controls={`text-editor-${item.id}`} onClick={() => setOpenTexts(previous => ({ ...previous, [item.id]: !isOpen }))}
               className="flex w-full items-center gap-3 rounded py-2 text-left text-slate-900 focus-visible:outline-brand-500"><span className="shrink-0">Text {index + 1}</span><span className="truncate text-sm font-normal text-slate-600">{item.text}</span><span className="ml-auto shrink-0 text-xs text-brand-600">{isOpen ? 'Collapse' : 'Expand'}{busyTexts[item.id] ? ' · Unsaved' : ''}</span></button></h2>
@@ -116,7 +148,7 @@ export default function LessonDetailPage() {
             </div>
           </div>
           {issue ? <p role="alert" className="text-sm text-rose-700">{issue.message ?? 'Complete the readiness steps below, then publish again.'}</p> : null}
-          <div id={`text-editor-${item.id}`} hidden={!isOpen}><TextAuthoringPanel lessonId={lessonId} textId={item.id} textLimit={textLimit} onBusyChange={onBusyChange} /></div>
+          <div id={`text-editor-${item.id}`} hidden={!isOpen} className="[&_:focus]:outline-2 [&_:focus]:outline-offset-2 [&_:focus]:outline-brand-500"><TextAuthoringPanel jump={jump?.id === item.id ? jump.issue : undefined} onIssuesChange={onIssuesChange} lessonId={lessonId} textId={item.id} textLimit={textLimit} onBusyChange={onBusyChange} /></div>
         </article>;
       })}
       {adding ? <section className="space-y-3 rounded-xl border border-dashed border-slate-300 p-4">

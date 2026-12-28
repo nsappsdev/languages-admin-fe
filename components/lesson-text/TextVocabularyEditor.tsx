@@ -111,7 +111,7 @@ function OccurrenceRow({
 
   useEffect(() => {
     if (focused) {
-      rowRef.current?.scrollIntoView?.({ block: 'nearest' });
+      rowRef.current?.scrollIntoView?.({ block: 'center' });
       translationRef.current?.focus({ preventScroll: true });
     }
   }, [focused, focusRequest]);
@@ -135,6 +135,7 @@ function OccurrenceRow({
       <div className="flex items-center gap-1.5">
         <input
           ref={translationRef}
+          aria-invalid={!draft.trim()}
           type="text"
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
@@ -145,7 +146,7 @@ function OccurrenceRow({
               if (occurrence.entryId && hasChanged && !saving) onSaveTranslation(occurrence.entryId, draft);
             }
           }}
-          className="w-full min-w-0 flex-auto rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-base outline-none focus:border-brand-400 focus:ring-1 focus:ring-brand-400 sm:text-sm"
+          className="w-full min-w-0 flex-auto rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-base outline-none aria-invalid:border-amber-500 aria-invalid:bg-amber-50 focus:ring-2 focus:ring-brand-400 sm:text-sm"
           aria-label={`Translation for ${occurrence.text} at position ${occurrence.ordinal}`}
         />
         {(hasChanged || saving) && <button

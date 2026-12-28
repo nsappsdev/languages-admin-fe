@@ -11,9 +11,11 @@ import { learningOccurrences } from '../../lib/vocabularyImport';
 import { SentenceAudioControls } from './SentenceAudioControls';
 import { VocabularyAudioControls } from './VocabularyAudioControls';
 import { TextLimitNotice } from './TextLimitNotice';
+import { readinessIssues, type PublicationIssue } from './publicationIssues';
 import { DEFAULT_LESSON_TEXT_LIMIT } from '../../lib/apiTypes';
 
-export function TextAuthoringPanel({ lessonId, textId, textLimit = DEFAULT_LESSON_TEXT_LIMIT, onBusyChange }: {
+export function TextAuthoringPanel({ lessonId, textId, textLimit = DEFAULT_LESSON_TEXT_LIMIT, onBusyChange, onIssuesChange, jump }: {
+  onIssuesChange?: (id: string, issues: PublicationIssue[]) => void; jump?: PublicationIssue;
   lessonId: string; textId: string; textLimit?: number; onBusyChange?: (textId: string, busy: boolean) => void;
 }) {
   const queries = useQueryClient();
@@ -43,7 +45,7 @@ export function TextAuthoringPanel({ lessonId, textId, textLimit = DEFAULT_LESSO
   const translationsDirty = Object.values(dirtyTranslations).some(Boolean);
   const explanationDirty = Object.values(explanationsDirty).some(Boolean);
   const savingVocabulary = wordAudioBusy || mutations.setSelection.isPending || mutations.setTranslations.isPending || mutations.importVocabulary.isPending;
-  const busy = sentenceDirty || explanationDirty || mutations.saveSentenceExplanation.isPending || savingVocabulary ||
+  const busy = mutations.saveSentencePlan.isPending || sentenceDirty || explanationDirty || mutations.saveSentenceExplanation.isPending || savingVocabulary ||
     importDirty || phraseDirty || textDirty || generating || mutations.saveContentRevision.isPending || translationsDirty;
 
   useEffect(() => {
@@ -63,12 +65,65 @@ export function TextAuthoringPanel({ lessonId, textId, textLimit = DEFAULT_LESSO
   const onExplanationDirty = useCallback((id: string, dirty: boolean) => {
     setExplanationsDirty(previous => previous[id] === dirty ? previous : { ...previous, [id]: dirty });
   }, []);
+  const readiness = readinessQuery.data?.readiness;
+  const occurrences = occurrencesQuery.data;
+  const recordings = workspace?.sentences;
+  useEffect(() => {
+    if (!onIssuesChange) return;
+    const issues: PublicationIssue[] = [];
+    if (textDirty) issues.push({ target: 'source', label: !text.trim() ? 'Enter text' : text.length > textLimit ? 'Shorten the source text' : 'Save source text' });
+    if (sentenceDirty) issues.push({ target: 'sentences', label: 'Save sentence edits or breaks' });
+    if (explanationDirty) issues.push({ target: 'sentences', label: 'Save the edited explanation' });
+    if (importDirty) issues.push({ target: 'import', label: 'Finish or cancel vocabulary import' });
+    if (phraseDirty) issues.push({ target: 'phrase', label: 'Finish or cancel phrase selection' });
+    if (translationsDirty) {
+      const word = occurrences?.occurrences.find(item => dirtyTranslations[item.id]);
+      issues.push({ target: 'translation', wordId: word?.id, label: word ? `Save translation for “${word.text}”` : 'Save translations' });
+    }
+    if (generating) issues.push({ target: 'sentences', label: 'Generating sentence audio…' });
+    if (wordAudioBusy) issues.push({ target: 'clips', label: 'Finish word audio edits or wait for processing' });
+    if (!busy && readiness && !readiness.canPublish) {
+      issues.push(...readinessIssues(readiness, recordings ?? [], occurrences ? learningOccurrences(occurrences) : []));
+    }
+    onIssuesChange(textId, issues);
+  }, [onIssuesChange, textId, textDirty, text, textLimit, sentenceDirty, explanationDirty, importDirty, phraseDirty,
+    translationsDirty, dirtyTranslations, occurrences, generating, wordAudioBusy, busy, readiness, recordings]);
+
+  useEffect(() => {
+    if (!jump) return;
+    if (jump.target === 'translation' && jump.wordId) {
+      setFocusedId(jump.wordId);
+      setFocusRequest(value => value + 1);
+      return;
+    }
+    const panel = document.getElementById(`text-editor-${textId}`);
+    const selectors = {
+      source: 'details textarea', sentences: jump.index === undefined ? '[aria-label="Sentence audio"]' : `[data-sentence-index="${jump.index}"] textarea`,
+      import: '[aria-label="Import words and phrases"] textarea', phrase: '[aria-label="Lesson text"]',
+      translation: '[aria-label="Selected words and translations"]', clips: '[aria-label="Word audio"]', readiness: '[data-readiness]',
+    };
+    const target = (jump.target === 'sentences' && jump.index === undefined && panel?.querySelector<HTMLElement>('[data-dirty=true]'))
+      || panel?.querySelector<HTMLElement>(selectors[jump.target]);
+    if (!target) return;
+    const details = target.closest('details');
+    if (details) details.open = true;
+    if (target.tabIndex < 0) target.tabIndex = -1;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView?.({ block: 'center' });
+  }, [jump, textId]);
+
   const run = async (action: () => Promise<void>) => {
     setActionError(null);
     try { await action(); } catch (error) { setActionError(error instanceof Error ? error.message : 'Unable to save changes'); }
   };
+  const saveSource = () => {
+    if (!workspace) throw new Error('Reload the text before saving.');
+    return mutations.saveContentRevision.mutateAsync({
+      text, sourceLanguage: workspace.contentRevision?.sourceLanguage ?? 'en', expectedDraftVersion: workspace.draftVersion,
+    });
+  };
   const saveAndGenerate = async (sentenceEndOffsets?: number[], sentenceIndex?: number, regenerate?: boolean) => {
-    const saved = await mutations.saveContentRevision.mutateAsync(text);
+    const saved = await saveSource();
     const result = await mutations.requestNarrationJob.mutateAsync({ contentRevisionId: saved.revision.id, sentenceEndOffsets, ...(regenerate ? { regenerateSentenceIndex: sentenceIndex } : { sentenceIndex }), expectedDraftVersion: saved.textVersion });
     setJobId(result.job.id);
   };
@@ -92,7 +147,7 @@ export function TextAuthoringPanel({ lessonId, textId, textLimit = DEFAULT_LESSO
         className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
       {textDirty ? <TextLimitNotice length={text.length} limit={textLimit} /> : null}
       <div className="mt-2 flex flex-wrap items-center gap-3">
-        <button type="button" onClick={() => void run(async () => { await mutations.saveContentRevision.mutateAsync(text); setDraftText(null); })} disabled={!textDirty || !text.trim() || text.length > textLimit || generating || mutations.saveContentRevision.isPending || savingVocabulary || translationsDirty || importDirty || phraseDirty}
+        <button type="button" onClick={() => void run(async () => { await saveSource(); setDraftText(null); })} disabled={!textDirty || !text.trim() || text.length > textLimit || generating || mutations.saveContentRevision.isPending || savingVocabulary || translationsDirty || importDirty || phraseDirty}
           className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
           {mutations.saveContentRevision.isPending ? 'Saving…' : 'Save text'}
         </button>
@@ -104,7 +159,7 @@ export function TextAuthoringPanel({ lessonId, textId, textLimit = DEFAULT_LESSO
     </details>
 
     </div>
-    <SentenceAudioControls key={`${text}-${JSON.stringify(workspace.sentenceEndOffsets)}`} text={text}
+    <SentenceAudioControls key={textId} text={text}
       unsavedText={textDirty} recordings={textDirty ? [] : workspace.sentences ?? []}
       plannedEnds={textDirty ? undefined : workspace.sentenceEndOffsets}
       explanations={workspace.sentenceExplanations}
@@ -170,6 +225,6 @@ export function TextAuthoringPanel({ lessonId, textId, textLimit = DEFAULT_LESSO
           savingEntryId={savingEntryId} onDirtyChange={onTranslationDirty} />
       </section>
     </fieldset>
-    <TextReadinessPanel readiness={readinessQuery.data?.readiness} />
+    <div data-readiness><TextReadinessPanel readiness={readiness} /></div>
   </section>;
 }
