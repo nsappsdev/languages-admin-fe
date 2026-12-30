@@ -74,3 +74,20 @@ it('shows a newly imported translation instead of a stale local input value', ()
   view.rerender(<TextVocabularyEditor {...props} selectedOccurrences={[{ ...occurrence, translations: [{ id: 'changed', languageCode: 'hy', translation: 'կատվիկ' }] }]} />);
   expect(screen.getByRole('textbox', { name: /translation for cat/i })).toHaveValue('կատվիկ');
 });
+
+it('protects an unsaved translation when another admin changes the same word', async () => {
+  const props = { selectedOccurrences: [occurrence], sentences: [], onSaveTranslation: jest.fn(), savingEntryId: null,
+    focusedOccurrenceId: null, focusRequest: 0, onRemove: jest.fn(), isSelecting: false };
+  const view = render(<TextVocabularyEditor {...props} />);
+  const input = screen.getByRole('textbox', { name: /translation for cat/i });
+  await userEvent.clear(input);
+  await userEvent.type(input, 'կատվիկ');
+  view.rerender(<TextVocabularyEditor {...props} selectedOccurrences={[{ ...occurrence,
+    translations: [{ id: 'changed', languageCode: 'hy', translation: 'կատուն' }] }]} />);
+  expect(input).toHaveValue('կատվիկ');
+  expect(screen.getByRole('button', { name: /Save translation/ })).toBeDisabled();
+  await userEvent.type(input, '{Enter}');
+  expect(props.onSaveTranslation).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByText('Cancel edit'));
+  expect(input).toHaveValue('կատուն');
+});

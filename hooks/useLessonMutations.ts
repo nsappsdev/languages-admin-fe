@@ -13,7 +13,7 @@ export const useLessonMutations = () => {
     ]);
   };
   const updateLesson = useMutation({
-    mutationFn: ({ lessonId, data }: { lessonId: string; data: { title?: string; description?: string; items?: { id: string }[] } }) =>
+    mutationFn: ({ lessonId, data }: { lessonId: string; data: { title?: string; description?: string; removedItemId?: string; items?: { id: string }[] } }) =>
       request<{ lesson: LessonSummary }>(`/lessons/${lessonId}`, { method: 'PATCH', body: JSON.stringify(data) }),
     onSuccess: (_data, variables) => invalidate(variables.lessonId),
   });

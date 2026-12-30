@@ -176,3 +176,54 @@ it('keeps the sentence list at the edited row across split, save, join, wording 
   ]} />);
   expect(list().scrollTop).toBe(680);
 });
+
+it('previews, resets and explicitly saves punctuation breaks without requesting paid speech', async () => {
+  const text = 'One, two: three; four.';
+  const automaticEnds = [4, 9, 16, text.length];
+  const onSave = jest.fn(async () => {});
+  const onGenerate = jest.fn();
+  render(<SentenceAudioControls text={text} recordings={[]} plannedEnds={[text.length]} automaticEnds={automaticEnds}
+    explanations={[{ sentenceId: 'sentence-0', charStart: 0, charEnd: text.length, explanation: 'Original note' }]}
+    disabled={false} onSave={onSave} onDirtyChange={jest.fn()} onGenerate={onGenerate} />);
+  expect(screen.getByDisplayValue(text)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Preview automatic breaks' }));
+  expect(screen.getByText(/1 → 4 units/)).toBeInTheDocument();
+  expect(screen.getByText(/1 explanation belongs/)).toBeInTheDocument();
+  for (const part of ['One,', 'two:', 'three;', 'four.']) expect(screen.getByDisplayValue(part)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Reset sentence breaks' }));
+  expect(screen.getByDisplayValue(text)).toBeInTheDocument();
+  expect(onSave).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Preview automatic breaks' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save sentence breaks' }));
+  await waitFor(() => expect(onSave).toHaveBeenCalledWith(automaticEnds));
+  expect(onGenerate).not.toHaveBeenCalled();
+});
+
+it('keeps original notes copyable and matches unchanged notes after preview changes sentence numbers', () => {
+  const text = 'One, two. Three.';
+  render(<SentenceAudioControls text={text} recordings={[]} plannedEnds={[9, text.length]} automaticEnds={[4, 9, text.length]}
+    explanations={[
+      { sentenceId: 'sentence-0', charStart: 0, charEnd: 9, explanation: 'Original note' },
+      { sentenceId: 'sentence-1', charStart: 10, charEnd: text.length, explanation: 'Keep me', showToLearners: true },
+    ]}
+    disabled={false} onSave={jest.fn()} onSaveExplanation={jest.fn()} onDirtyChange={jest.fn()} onGenerate={jest.fn()} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Preview automatic breaks' }));
+  fireEvent.click(screen.getByText(/1 explanation belongs/));
+  const original = screen.getByLabelText('One, two.');
+  expect(original).toHaveValue('Original note');
+  expect(original).toHaveAttribute('readonly');
+  expect(original).toBeEnabled();
+  expect(screen.getByLabelText('Explanation for sentence 3')).toHaveValue('Keep me');
+  expect(screen.getByLabelText('Explanation for sentence 3')).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Reset sentence breaks' }));
+  expect(screen.queryByText(/1 explanation belongs/)).toBeNull();
+  expect(screen.getByLabelText('Explanation for sentence 1')).toHaveValue('Original note');
+  expect(screen.getByLabelText('Explanation for sentence 2')).toHaveValue('Keep me');
+});
+
+it('does not offer to replace equivalent breaks when whitespace is counted differently', () => {
+  const text = 'One,  two. ';
+  render(<SentenceAudioControls text={text} recordings={[]} plannedEnds={[6, text.length]} automaticEnds={[4, text.length]}
+    disabled={false} onSave={jest.fn()} onDirtyChange={jest.fn()} onGenerate={jest.fn()} />);
+  expect(screen.queryByRole('button', { name: 'Preview automatic breaks' })).toBeNull();
+});

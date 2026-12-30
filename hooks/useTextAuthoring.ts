@@ -11,18 +11,20 @@ import {
   TextWorkspaceDetail,
 } from '../lib/textAuthoringTypes';
 
-export function useTextWorkspace(lessonId: string, textId: string) {
+export function useTextWorkspace(lessonId: string, textId: string, editing = false) {
   const { request } = useApiClient();
   return useQuery({
+    refetchOnWindowFocus: !editing, refetchOnReconnect: !editing,
     queryKey: ['text-workspace', lessonId, textId],
     queryFn: () => request<{ text: TextWorkspaceDetail }>(`/admin/lessons/${lessonId}/texts/${textId}`),
     enabled: Boolean(lessonId && textId),
   });
 }
 
-export function useTextOccurrences(lessonId: string, textId: string, alignmentId: string | null) {
+export function useTextOccurrences(lessonId: string, textId: string, alignmentId: string | null, editing = false) {
   const { request } = useApiClient();
   return useQuery({
+    refetchOnWindowFocus: !editing, refetchOnReconnect: !editing,
     queryKey: ['text-occurrences', lessonId, textId, alignmentId],
     queryFn: () =>
       request<OccurrencesResponse>(
@@ -57,10 +59,10 @@ export function useTextAuthoringMutations(lessonId: string, textId: string) {
     return refreshed;
   };
   const invalidateSelectionState = () => {
-    queryClient.invalidateQueries({ queryKey: ['text-workspace', lessonId, textId] });
-    queryClient.invalidateQueries({ queryKey: ['text-occurrences', lessonId, textId] });
-    queryClient.invalidateQueries({ queryKey: ['text-readiness', lessonId, textId] });
-    queryClient.invalidateQueries({ queryKey: ['lesson', lessonId] });
+    return Promise.all([
+      invalidateWorkspace(),
+      queryClient.invalidateQueries({ queryKey: ['text-occurrences', lessonId, textId] }),
+    ]);
   };
 
   const saveContentRevision = useMutation({
@@ -85,7 +87,7 @@ export function useTextAuthoringMutations(lessonId: string, textId: string) {
       request<{ sentenceId: string; explanation: string | null; showToLearners: boolean }>(`/admin/lessons/${lessonId}/texts/${textId}/sentences/${input.sentenceId}/explanation`, {
         method: 'PUT', body: JSON.stringify(input),
       }),
-    onSuccess: () => { void queryClient.invalidateQueries({ queryKey: ['text-workspace', lessonId, textId] }); },
+    onSuccess: invalidateSelectionState,
   });
 
   const requestNarrationJob = useMutation({
@@ -95,7 +97,7 @@ export function useTextAuthoringMutations(lessonId: string, textId: string) {
         headers: { 'Idempotency-Key': createIdempotencyKey() },
         body: JSON.stringify(input),
       }),
-    onSuccess: invalidateSelectionState,
+    onSuccess: invalidateWorkspace,
   });
 
   const requestTimingRepair = useMutation({
@@ -103,35 +105,43 @@ export function useTextAuthoringMutations(lessonId: string, textId: string) {
       request<{ job: AudioJob; replay: boolean }>(`/admin/lessons/${lessonId}/texts/${textId}/timing-repair-jobs`, {
         method: 'POST', headers: { 'Idempotency-Key': createIdempotencyKey() }, body: JSON.stringify(input),
       }),
+    onSuccess: invalidateWorkspace,
+  });
+
+  const restoreVocabulary = useMutation({
+    mutationFn: (expectedDraftVersion: number) =>
+      request<{ restoredCount: number }>(`/admin/lessons/${lessonId}/texts/${textId}/vocabulary/restore`, {
+        method: 'POST', body: JSON.stringify({ expectedDraftVersion }),
+      }),
     onSuccess: invalidateSelectionState,
   });
 
   const setSelection = useMutation({
     mutationFn: ({
-      alignmentId,
+      alignmentId, expectedDraftVersion,
       changes,
     }: {
-      alignmentId: string;
+      alignmentId: string; expectedDraftVersion: number;
       changes: Array<{ occurrenceId: string; endOccurrenceId?: string | null; selected: boolean }>;
     }) =>
       request<{ entries: TextVocabularyEntryDto[] }>(`/admin/lessons/${lessonId}/texts/${textId}/selection`, {
         method: 'PATCH',
-        body: JSON.stringify({ alignmentId, changes }),
+        body: JSON.stringify({ alignmentId, expectedDraftVersion, changes }),
       }),
     onSuccess: invalidateSelectionState,
   });
 
   const setTranslations = useMutation({
     mutationFn: ({
-      entryId,
+      entryId, expectedDraftVersion,
       translations,
     }: {
-      entryId: string;
+      entryId: string; expectedDraftVersion: number;
       translations: Array<{ languageCode: string; translation: string; usageExample?: string }>;
     }) =>
       request<{ entry: TextVocabularyEntryDto }>(
         `/admin/lessons/${lessonId}/texts/${textId}/vocabulary/${entryId}`,
-        { method: 'PATCH', body: JSON.stringify({ translations }) },
+        { method: 'PATCH', body: JSON.stringify({ expectedDraftVersion, translations }) },
       ),
     onSuccess: invalidateSelectionState,
   });
@@ -144,5 +154,5 @@ export function useTextAuthoringMutations(lessonId: string, textId: string) {
     onSuccess: invalidateSelectionState,
   });
 
-  return { saveSentencePlan, saveSentenceExplanation, saveContentRevision, requestNarrationJob, requestTimingRepair, setSelection, setTranslations, importVocabulary };
+  return { saveSentencePlan, saveSentenceExplanation, saveContentRevision, requestNarrationJob, requestTimingRepair, setSelection, setTranslations, importVocabulary, restoreVocabulary };
 }

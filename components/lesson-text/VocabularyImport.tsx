@@ -18,10 +18,11 @@ export function VocabularyImport({ data, pending, onImport, onClose, onDirtyChan
   const [source, setSource] = useState('');
   const [errors, setErrors] = useState<string[]>([]);
   const [message, setMessage] = useState('');
-  const [preview, setPreview] = useState<ReturnType<typeof matchVocabularyImport> & { draftVersion: number; missingTranslations: number; skippedInvalid: number } | null>(null);
+  const [preview, setPreview] = useState<ReturnType<typeof matchVocabularyImport> & { alignmentId: string; draftVersion: number; missingTranslations: number; skippedInvalid: number } | null>(null);
   const [included, setIncluded] = useState<Set<string>>(new Set());
   const chosen = preview?.matches.filter(match => included.has(match.key)) ?? [];
-  const stale = preview !== null && preview.draftVersion !== data.draftVersion;
+  const replacements = chosen.filter(match => match.replace).length;
+  const stale = preview !== null && (preview.draftVersion !== data.draftVersion || preview.alignmentId !== data.alignmentId);
   const overlapping = importMatchesOverlap(chosen);
   useEffect(() => { onDirtyChange(!!source.trim() || pending); return () => onDirtyChange(false); }, [source, pending, onDirtyChange]);
   const edit = (value: string) => { setSource(value); setPreview(null); setErrors([]); setMessage(''); };
@@ -30,7 +31,7 @@ export function VocabularyImport({ data, pending, onImport, onClose, onDirtyChan
     setErrors(parsed.errors); setMessage('');
     if (!parsed.rows.length || data.draftVersion === undefined) { setPreview(null); if (parsed.missingTranslations) setMessage(`0 imported. ${parsed.missingTranslations} ${parsed.missingTranslations === 1 ? 'row' : 'rows'} skipped because they have no translation.`); return; }
     const result = matchVocabularyImport(parsed.rows, data);
-    setPreview({ ...result, draftVersion: data.draftVersion, missingTranslations: parsed.missingTranslations, skippedInvalid: parsed.errors.length - parsed.missingTranslations });
+    setPreview({ ...result, alignmentId: data.alignmentId, draftVersion: data.draftVersion, missingTranslations: parsed.missingTranslations, skippedInvalid: parsed.errors.length - parsed.missingTranslations });
     setIncluded(new Set(result.matches.filter(match => !match.issue && !match.replace && !match.unchanged).map(match => match.key)));
   };
   const apply = async () => {
@@ -65,7 +66,7 @@ export function VocabularyImport({ data, pending, onImport, onClose, onDirtyChan
         <a download="vocabulary-template.csv" href={'data:text/csv;charset=utf-8,' + encodeURIComponent('\uFEFFword,translation\nlook after,հոգ տանել\njourney,ճանապարհորդություն\n')} className="text-sm text-brand-600 underline underline-offset-4">Download CSV template</a>
         <button type="button" onClick={buildPreview} disabled={!source.trim() || data.draftVersion === undefined} className="ml-auto rounded-md bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{preview ? 'Refresh preview' : 'Preview matches'}</button>
       </div>
-      <p className="text-xs text-slate-600">CSV columns: word, translation. Each repeated occurrence is listed separately. Nothing is saved until you apply the import.</p>
+      <p className="text-xs text-slate-600">Use word and translation columns. Exported files also include a position so repeated words keep separate meanings.</p>
       {preview ? <div className="space-y-3 border-t border-slate-200 pt-3">
         <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-sm font-medium">{preview.matches.length} matches · {chosen.length} selected</p>
           <button type="button" className="text-sm text-brand-600 underline" onClick={() => setIncluded(new Set())}>Clear selection</button></div>
@@ -83,6 +84,7 @@ export function VocabularyImport({ data, pending, onImport, onClose, onDirtyChan
             </span>
           </label>)}
         </div>
+        {replacements > 0 ? <p role="status" className="text-sm font-medium text-amber-800">This import will replace {replacements} saved {replacements === 1 ? 'translation' : 'translations'}. Uncheck any you want to keep.</p> : null}
         {stale ? <p role="alert" className="text-sm text-amber-800">This text changed. Refresh the preview before importing.</p> : null}
         {overlapping ? <p role="alert" className="text-sm text-amber-800">Some checked words overlap with a checked phrase. Choose one or the other.</p> : null}
         {preview.missingTranslations ? <p role="status" className="text-sm text-amber-800">{preview.missingTranslations} {preview.missingTranslations === 1 ? 'row' : 'rows'} skipped because they have no translation.</p> : null}

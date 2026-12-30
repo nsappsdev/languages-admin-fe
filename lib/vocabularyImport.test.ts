@@ -1,4 +1,4 @@
-import { importMatchesOverlap, learningOccurrences, matchVocabularyImport, parseVocabularyImport } from './vocabularyImport';
+import { importMatchesOverlap, learningOccurrences, matchVocabularyImport, parseVocabularyImport, vocabularyCsv } from './vocabularyImport';
 import { importFixture } from './testing/vocabularyFixture';
 
 
@@ -54,4 +54,24 @@ it('accepts more than 500 input rows', () => {
   const parsed = parseVocabularyImport(Array.from({ length: 501 }, (_, i) => `word${i},բառ`).join('\n'));
   expect(parsed.errors).toEqual([]);
   expect(parsed.rows).toHaveLength(501);
+});
+
+it('exports repeat occurrences with distinct meanings and only matches their saved positions', () => {
+  const data = JSON.parse(JSON.stringify(importFixture)) as typeof importFixture;
+  for (const [index, translation] of [[1, 'հոգ տանել, խնամել'], [4, 'հսկել']] as const) {
+    Object.assign(data.occurrences[index], { selected: true, endOccurrenceId: data.occurrences[index + 1].id,
+      translations: [{ languageCode: 'hy', translation }] });
+  }
+  const parsed = parseVocabularyImport(vocabularyCsv(data));
+  expect(parsed.errors).toEqual([]);
+  expect(matchVocabularyImport(parsed.rows, importFixture).matches.map(match => [match.first.id, match.row.translation]))
+    .toEqual([['word-1', 'հոգ տանել, խնամել'], ['word-4', 'հսկել']]);
+  expect(matchVocabularyImport([{ ...parsed.rows[0], position: 3 }], importFixture).matches).toEqual([]);
+  expect(parseVocabularyImport('word,translation,position\ncats,կատուներ,0').rows).toEqual([]);
+});
+
+it('escapes spreadsheet formulae when exporting vocabulary', () => {
+  const data = JSON.parse(JSON.stringify(importFixture)) as typeof importFixture;
+  Object.assign(data.occurrences[0], { selected: true, translations: [{ languageCode: 'hy', translation: '=1+1' }] });
+  expect(vocabularyCsv(data)).toContain("'=1+1");
 });

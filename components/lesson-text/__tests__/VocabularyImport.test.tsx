@@ -33,6 +33,8 @@ it('uploads CSV and does not silently overwrite an existing Armenian translation
   await user.click(screen.getByRole('button', { name: 'Preview matches' }));
   expect(screen.getAllByRole('checkbox')[0]).not.toBeChecked();
   expect(screen.getByText('Replace “խնամել”')).toBeInTheDocument();
+  await user.click(screen.getAllByRole('checkbox')[0]);
+  expect(screen.getByText(/will replace 1 saved translation/)).toBeInTheDocument();
 });
 
 it('blocks stale previews and overlaps, and preserves input after a server error', async () => {
@@ -40,6 +42,8 @@ it('blocks stale previews and overlaps, and preserves input after a server error
   const { user, rerender, props } = setup(importFixture, onImport);
   await user.type(screen.getByRole('textbox'), 'look after → հոգ տանել');
   await user.click(screen.getByRole('button', { name: 'Preview matches' }));
+  rerender(<VocabularyImport {...props} data={{ ...importFixture, alignmentId: 'new-alignment' }} />);
+  expect(screen.getByRole('button', { name: 'Import 2 entries' })).toBeDisabled();
   rerender(<VocabularyImport {...props} data={{ ...importFixture, draftVersion: 5 }} />);
   expect(screen.getByRole('button', { name: 'Import 2 entries' })).toBeDisabled();
   await user.click(screen.getByRole('button', { name: 'Refresh preview' }));

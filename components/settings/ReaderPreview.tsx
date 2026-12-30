@@ -8,7 +8,7 @@ const sample = [
 ];
 export function ReaderPreview({ draft, mainFamily, translationFamily }: { draft:ReaderAppearance; mainFamily:string; translationFamily:string }) {
   const [width,setWidth]=useState(320);
-  return <aside className="space-y-3 lg:sticky lg:top-4 lg:self-start">
+  return <aside className="space-y-3 lg:sticky lg:top-20 lg:self-start">
     <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-semibold text-slate-900">Lesson preview</h3><div className="flex gap-1">{[320,390].map(size=><button key={size} type="button" aria-pressed={width===size} className={`rounded border px-2 py-1 text-xs ${width===size?'border-brand-500 bg-brand-50 text-brand-900':'border-slate-300 text-slate-700'}`} onClick={()=>setWidth(size)}>{size} px</button>)}</div></div>
     <div className="max-w-full overflow-hidden rounded-xl border border-slate-300 bg-white px-5 py-6" style={{width}}>
       <p className="mb-4 text-xs font-semibold uppercase tracking-wide text-slate-600">Read & listen</p>

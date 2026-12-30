@@ -1,9 +1,10 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReadingModeSettings } from '../../../../lib/apiTypes';
+import type { UpdateSettingsInput } from '../../../../hooks/useSettingsMutations';
 import SettingsPage from './page';
 
 const mutate = jest.fn();
-let mockSavedValues: { readingModes: ReadingModeSettings[] } | undefined;
+let mockSavedValues: UpdateSettingsInput | undefined;
 const mockEffectTypes = [
   { id: 'heartbeat', name: 'Heartbeat' }, { id: 'color_change', name: 'Color Change' },
   { id: 'custom-glow', name: 'Glow' },
@@ -11,9 +12,18 @@ const mockEffectTypes = [
 jest.mock('../../../../hooks/useEffectTypes', () => ({
   useEffectTypes: () => ({ data: { effectTypes: mockEffectTypes } }),
 }));
+const mockVoices = jest.fn();
+const mockPreview = jest.fn();
+jest.mock('../../../../hooks/useApiClient', () => ({ useApiClient: () => ({ request: mockPreview }) }));
+jest.mock('../../../../hooks/useElevenLabsVoices', () => ({
+  useElevenLabsVoices: (enabled: boolean) => mockVoices(enabled),
+}));
 let mockSettingsData: { settings: {
   wordRepetitionPauseMs: number;
   maxLessonTextCharacters?: number;
+  lessonSplitPunctuation?: string;
+  vocabularyAudioMode?: UpdateSettingsInput['vocabularyAudioMode'];
+  vocabularyVoiceId?: string | null;
   readingModes?: ReadingModeSettings[];
   latestAndroidBuildNumber?: number;
 } } = { settings: { wordRepetitionPauseMs: 800 } };
@@ -25,9 +35,112 @@ jest.mock('../../../../hooks/useSettingsMutations', () => ({ useSettingsMutation
 }) }));
 jest.mock('../../../../components/settings/ReaderAppearance', () => ({ ReaderAppearance: () => null }));
 beforeEach(() => {
+  mockPreview.mockReset().mockReturnValue(new Promise(() => {}));
   mutate.mockReset();
+  mockVoices.mockReset().mockReturnValue({ data: { voices: [{ voiceId: 'voice-1', name: 'Alice' }] } });
   mockSavedValues = undefined;
   mockSettingsData = { settings: { wordRepetitionPauseMs: 800 } };
+});
+
+it('keeps sentence cuts as the default and loads voices only for the selected voice method', () => {
+  render(<SettingsPage />);
+  const section = within(screen.getByRole('region', { name: 'Word & phrase audio' }));
+  const save = section.getByRole('button', { name: 'Save word audio settings' });
+  expect(section.getByRole('radio', { name: 'Cut from text' })).toBeChecked();
+  expect(save).toBeDisabled();
+  fireEvent.click(section.getByRole('radio', { name: 'Generate with the sentence voice' }));
+  expect(mockVoices).not.toHaveBeenCalledWith(true);
+  expect(section.queryByRole('combobox')).toBeNull();
+  fireEvent.click(save);
+  expect(mutate.mock.calls[0][0]).toEqual({ vocabularyAudioMode: 'same_voice', vocabularyVoiceId: null });
+  fireEvent.click(section.getByRole('radio', { name: 'Generate with a selected voice' }));
+  expect(mockVoices).toHaveBeenLastCalledWith(true);
+  expect(save).toBeDisabled();
+  const voice = section.getByRole('combobox', { name: 'ElevenLabs voice' });
+  expect(voice).toHaveValue('');
+  fireEvent.click(voice);
+  fireEvent.click(section.getByRole('option', { name: /Alice/ }));
+  expect(voice).toHaveDisplayValue('Alice');
+  fireEvent.click(save);
+  expect(mutate.mock.calls[1][0]).toEqual({ vocabularyAudioMode: 'selected_voice', vocabularyVoiceId: 'voice-1' });
+});
+
+it('filters with the keyboard, samples on selection and replays custom audio without spending credits', async () => {
+  const play = jest.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
+  const pause = jest.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+  const oldCreate = URL.createObjectURL;
+  const oldRevoke = URL.revokeObjectURL;
+  URL.createObjectURL = jest.fn(() => 'blob:mock');
+  URL.revokeObjectURL = jest.fn();
+  try {
+    mockVoices.mockReturnValue({ data: { voices: [{ voiceId: 'a', name: 'Alice' }, { voiceId: 'b', name: 'Bella - Warm' }] } });
+    mockPreview.mockResolvedValue(new Blob(['test']));
+    render(<SettingsPage />);
+    const area = within(screen.getByRole('region', { name: 'Word & phrase audio' }));
+    fireEvent.click(area.getByRole('radio', { name: 'Generate with a selected voice' }));
+    const voice = area.getByRole('combobox');
+    fireEvent.change(voice, { target: { value: 'warm' } });
+    expect(area.getAllByRole('option')).toHaveLength(1);
+    expect(mockPreview).not.toHaveBeenCalled();
+    fireEvent.keyDown(voice, { key: 'Enter' });
+    await waitFor(() => expect(play).toHaveBeenCalledTimes(1));
+    expect(mockPreview).toHaveBeenCalledWith('/admin/elevenlabs/preview', expect.objectContaining({
+      method: 'POST', body: JSON.stringify({ voiceId: 'b', text: 'Hello world' }),
+    }));
+    fireEvent.change(area.getByLabelText('Test a word or sentence'), { target: { value: '  ember  ' } });
+    expect(mockPreview).toHaveBeenCalledTimes(1);
+    fireEvent.click(area.getByRole('button', { name: 'Generate & play' }));
+    await waitFor(() => expect(play).toHaveBeenCalledTimes(2));
+    expect(mockPreview.mock.calls[1][1].body).toEqual(JSON.stringify({ voiceId: 'b', text: 'ember' }));
+    fireEvent.click(area.getByRole('button', { name: 'Stop preview' }));
+    fireEvent.click(area.getByRole('button', { name: 'Replay' }));
+    await waitFor(() => expect(play).toHaveBeenCalledTimes(3));
+    expect(mockPreview).toHaveBeenCalledTimes(2);
+    expect(mutate).not.toHaveBeenCalled();
+    fireEvent.click(area.getByRole('radio', { name: 'Cut from text' }));
+    expect(URL.revokeObjectURL).toHaveBeenCalledTimes(3);
+  } finally {
+    play.mockRestore();
+    pause.mockRestore();
+    URL.createObjectURL = oldCreate;
+    URL.revokeObjectURL = oldRevoke;
+  }
+});
+
+it('ignores an older preview result when the admin switches voices quickly', async () => {
+  let rejectFirst!: (error: Error) => void;
+  mockVoices.mockReturnValue({ data: { voices: [{ voiceId: 'a', name: 'Alice' }, { voiceId: 'b', name: 'Bella' }] } });
+  mockPreview.mockReturnValueOnce(new Promise((_resolve, reject) => { rejectFirst = reject; }))
+    .mockRejectedValueOnce(new Error('Bella unavailable'));
+  render(<SettingsPage />);
+  const area = within(screen.getByRole('region', { name: 'Word & phrase audio' }));
+  fireEvent.click(area.getByRole('radio', { name: 'Generate with a selected voice' }));
+  for (const name of [/Alice/, /Bella/]) {
+    fireEvent.click(area.getByRole('combobox'));
+    fireEvent.click(area.getByRole('option', { name }));
+  }
+  await area.findByText('Bella unavailable');
+  await act(async () => rejectFirst(new Error('Alice unavailable')));
+  expect(area.getByRole('alert')).toHaveTextContent('Bella unavailable');
+  expect(mockPreview).toHaveBeenCalledTimes(2);
+});
+
+it('keeps an unavailable voice visible, allows retry, and clears the ID when switching back to cuts', () => {
+  const refetch = jest.fn();
+  mockVoices.mockReturnValue({ isError: true, error: new Error('Voice list unavailable.'), refetch });
+  mockSettingsData.settings.vocabularyAudioMode = 'selected_voice';
+  mockSettingsData.settings.vocabularyVoiceId = 'old-voice';
+  render(<SettingsPage />);
+  const section = within(screen.getByRole('region', { name: 'Word & phrase audio' }));
+  const save = section.getByRole('button', { name: 'Save word audio settings' });
+  expect(section.getByRole('combobox')).toHaveDisplayValue('old-voice');
+  expect(section.getByRole('alert')).toHaveTextContent('Voice list unavailable.');
+  expect(save).toBeDisabled();
+  fireEvent.click(section.getByRole('button', { name: 'Retry voices' }));
+  expect(refetch).toHaveBeenCalledTimes(1);
+  fireEvent.click(section.getByRole('radio', { name: 'Cut from text' }));
+  fireEvent.click(save);
+  expect(mutate.mock.calls[0][0]).toEqual({ vocabularyAudioMode: 'cut', vocabularyVoiceId: null });
 });
 
 it('saves only the 400 ms timing preset', () => {
@@ -157,12 +270,54 @@ it('preserves unsaved playback edits when reader appearance refreshes settings',
 
 it('shows the saved lesson text limit and saves a higher value', () => {
   mockSettingsData.settings.maxLessonTextCharacters = 6000;
+  mockSettingsData.settings.lessonSplitPunctuation = '.:';
   render(<SettingsPage />);
   const input = screen.getByRole('spinbutton', { name: 'Maximum characters per lesson text' });
   expect(input).toHaveValue(6000);
   fireEvent.change(input, { target: { value: '10000' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save lesson authoring' }));
   expect(mutate.mock.calls[0][0]).toEqual({ maxLessonTextCharacters: 10000 });
+});
+
+it('defaults to all four marks and allows only the optional breaks to be removed', () => {
+  mockSettingsData.settings.maxLessonTextCharacters = 6000;
+  const view = render(<SettingsPage />);
+  const lesson = within(screen.getByRole('region', { name: 'Lesson authoring' }));
+  const marks = lesson.getAllByRole('checkbox');
+  expect(marks).toHaveLength(4);
+  marks.forEach(mark => expect(mark).toBeChecked());
+  expect(lesson.getByRole('checkbox', { name: /Period/ })).toBeDisabled();
+  expect(lesson.getByText(/Preview automatic breaks/)).toBeVisible();
+  for (const name of [/Comma/, /Semicolon/, /Colon/]) {
+    fireEvent.click(lesson.getByRole('checkbox', { name }));
+  }
+  fireEvent.click(lesson.getByRole('button', { name: 'Save lesson authoring' }));
+  expect(mutate.mock.calls[0][0]).toEqual({ lessonSplitPunctuation: '.' });
+
+  mockSavedValues = mutate.mock.calls[0][0];
+  mockSettingsData.settings.lessonSplitPunctuation = '.';
+  view.rerender(<SettingsPage />);
+  act(() => mutate.mock.calls[0][1].onSuccess());
+  expect(lesson.getByText('Saved.')).toBeVisible();
+  expect(lesson.getByRole('spinbutton')).toHaveValue(6000);
+  fireEvent.click(lesson.getByRole('checkbox', { name: /Comma/ }));
+  expect(lesson.queryByText('Saved.')).toBeNull();
+});
+
+it('loads saved breaks and saves both authoring edits in canonical punctuation order', () => {
+  mockSettingsData.settings.lessonSplitPunctuation = '.;';
+  render(<SettingsPage />);
+  const lesson = within(screen.getByRole('region', { name: 'Lesson authoring' }));
+  const comma = lesson.getByRole('checkbox', { name: /Comma/ });
+  const colon = lesson.getByRole('checkbox', { name: /Colon/ });
+  expect(comma).not.toBeChecked();
+  expect(colon).not.toBeChecked();
+  expect(lesson.getByRole('checkbox', { name: /Semicolon/ })).toBeChecked();
+  fireEvent.click(colon);
+  fireEvent.click(comma);
+  fireEvent.change(lesson.getByRole('spinbutton'), { target: { value: '9000' } });
+  fireEvent.click(lesson.getByRole('button', { name: 'Save lesson authoring' }));
+  expect(mutate.mock.calls[0][0]).toEqual({ maxLessonTextCharacters: 9000, lessonSplitPunctuation: '.,:;' });
 });
 
 it.each(['', '0', '5000.5', '20001'])('prevents saving an invalid lesson text limit %s', value => {
@@ -179,6 +334,7 @@ it('saves the app version with invalid drafts elsewhere and preserves those draf
   const textLimit = screen.getByRole('spinbutton', { name: 'Maximum characters per lesson text' });
   const pause = screen.getByRole('spinbutton', { name: 'Pause between repeated words (milliseconds)' });
   fireEvent.change(textLimit, { target: { value: '0' } });
+  fireEvent.click(screen.getByRole('checkbox', { name: /Comma/ }));
   fireEvent.change(pause, { target: { value: '3001' } });
   fireEvent.change(screen.getByRole('spinbutton', { name: 'Latest build' }), { target: { value: '44' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save app update policy' }));
@@ -194,6 +350,7 @@ it('saves the app version with invalid drafts elsewhere and preserves those draf
   view.rerender(<SettingsPage />);
   act(() => mutate.mock.calls[0][1].onSuccess());
   expect(textLimit).toHaveValue(0);
+  expect(screen.getByRole('checkbox', { name: /Comma/ })).not.toBeChecked();
   expect(pause).toHaveValue(3001);
   expect(screen.getByRole('spinbutton', { name: 'Latest build' })).toHaveValue(44);
 });

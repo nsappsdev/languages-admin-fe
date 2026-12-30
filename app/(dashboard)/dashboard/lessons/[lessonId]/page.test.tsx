@@ -59,3 +59,19 @@ it('points to a hidden invalid title and clears the blocker when corrected', asy
   await user.type(title, 'Fixed');
   expect(screen.getByRole('button', { name: 'Publish' })).toBeEnabled();
 });
+
+it('requires confirmation and identifies exactly which text and vocabulary to remove', async () => {
+  lesson.items.push({ id: 'text-2', text: 'A dog.', order: 1 });
+  try {
+    setup();
+    const user = userEvent.setup();
+    const remove = screen.getAllByRole('button', { name: 'Remove text' })[1];
+    await user.click(remove);
+    expect(screen.getByRole('dialog')).toHaveTextContent(/A dog.*learning words, translations and recordings/);
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(update).not.toHaveBeenCalled();
+    await user.click(remove);
+    await user.click(screen.getByRole('button', { name: 'Remove from lesson' }));
+    expect(update).toHaveBeenCalledWith({ lessonId: 'lesson-1', data: { removedItemId: 'text-2', items: [{ id: 'text-1' }] } });
+  } finally { lesson.items.pop(); }
+});

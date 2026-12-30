@@ -26,6 +26,9 @@ export function useApiClient() {
       },
     });
 
+    if (response.ok && response.headers.get('content-type')?.startsWith('audio/')) {
+      return await response.blob() as T;
+    }
     let payload: unknown = null;
     const isJson = response.headers.get('content-type')?.includes('application/json');
     if (response.status !== 204 && isJson) {

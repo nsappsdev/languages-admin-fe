@@ -11,7 +11,8 @@ type Cut = { startSample: number; endSample: number };
 type Info = {
   draftVersion: number; sourceAssetId: string; savedAssetId: string | null; sampleRate: number; minimumLength: number;
   min: number; max: number; original: Cut; word: string; voiceId: string | null; speechUnavailable: string | null;
-  edit: null | ({ mode: 'trim' } & Cut) | { mode: 'speech'; pronunciation: string };
+  narrationVoiceId?: string | null;
+  edit: null | { mode: 'retained'; assetId: string; sourceAssetId: string } | ({ mode: 'trim' } & Cut) | { mode: 'speech'; pronunciation: string; voiceId: string };
 };
 export type AudioLocation = { lessonId: string; textId: string };
 const button = 'rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50';
@@ -58,6 +59,8 @@ function Editor({ info, location, path, saving, setSaving, onClose }: {
   const [mode, setMode] = useState<'trim' | 'speech'>('trim');
   const [cut, setCut] = useState<Cut>(info.edit?.mode === 'trim' ? { startSample: info.edit.startSample, endSample: info.edit.endSample } : info.original);
   const [pronunciation, setPronunciation] = useState(info.edit?.mode === 'speech' ? info.edit.pronunciation : info.word);
+  const [voiceId, setVoiceId] = useState(info.voiceId);
+  const canChooseVoice = info.narrationVoiceId && info.voiceId && info.narrationVoiceId !== info.voiceId;
   const [pending, setPending] = useState(false);
   const [jobId, setJobId] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -118,7 +121,10 @@ function Editor({ info, location, path, saving, setSaving, onClose }: {
     key.current ??= crypto.randomUUID?.() ?? `preview-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     try {
       const result = await request<{job: {id: string}}>(path + '/previews', { method: 'POST',
-        headers: { 'Idempotency-Key': key.current }, body: JSON.stringify({ expectedDraftVersion: draftVersion, pronunciation: pronunciation.trim() }) });
+        headers: { 'Idempotency-Key': key.current }, body: JSON.stringify({
+          expectedDraftVersion: draftVersion, pronunciation: pronunciation.trim(),
+          ...(info.narrationVoiceId !== undefined && voiceId && { voiceId }),
+        }) });
       key.current = null;
       setJobId(result.job.id);
     } catch (e) { setError(e instanceof Error ? e.message : 'Unable to start the preview.'); }
@@ -157,7 +163,7 @@ function Editor({ info, location, path, saving, setSaving, onClose }: {
       <div className="flex flex-wrap items-center gap-2">
         {info.savedAssetId && listen('Saved clip', saved.url)}
         {listen('Sentence', source.url, { startSample: min, endSample: max })}
-        {info.edit && <span className="text-xs text-slate-600">Saved from {info.edit.mode === 'speech' ? 'ElevenLabs' : 'a custom cut'}</span>}
+        {info.edit && <span className="text-xs text-slate-600">Saved from {info.edit.mode === 'speech' ? `ElevenLabs · ${info.edit.voiceId}` : info.edit.mode === 'retained' ? 'an earlier sentence recording' : 'a custom cut'}</span>}
       </div>
       <div className="flex rounded-lg bg-slate-100 p-1">
         {(['trim','speech'] as const).map(option => <button key={option} type="button" aria-pressed={mode === option}
@@ -182,7 +188,15 @@ function Editor({ info, location, path, saving, setSaving, onClose }: {
             stop(); setPronunciation(event.target.value); setJobId(null); key.current = null; setError('');
           }} className="mt-2 block w-full rounded-lg border border-slate-300 p-2 font-normal" />
         </label>
-        <p className="text-xs leading-5 text-slate-600">Change the spelling here for speech only. Each preview uses ElevenLabs credits in the original voice ({info.voiceId}).</p>
+        {canChooseVoice && <label className="block text-sm font-semibold">Preview voice
+          <select value={voiceId ?? ''} disabled={previewLocked} onChange={event => {
+            stop(); setVoiceId(event.target.value); setJobId(null); key.current = null; setError('');
+          }} className="mt-2 block w-full rounded-lg border border-slate-300 p-2 font-normal">
+            <option value={info.voiceId ?? ''}>Selected voice · {info.voiceId}</option>
+            <option value={info.narrationVoiceId ?? ''}>Sentence voice · {info.narrationVoiceId}</option>
+          </select>
+        </label>}
+        <p className="text-xs leading-5 text-slate-600">Spelling changes affect pronunciation only. {!canChooseVoice && voiceId && `Voice · ${voiceId}`}</p>
         <div className="flex flex-wrap gap-2">
           <button type="button" className={button} disabled={previewLocked || !pronunciation.trim() || pronunciation.trim().length > 300}
             onClick={() => void preview()}>{generating ? 'Generating…' : speechReady ? 'Generate again' : 'Generate preview'}</button>

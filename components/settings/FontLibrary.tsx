@@ -2,6 +2,7 @@
 import { useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useApiClient } from '../../hooks/useApiClient';
+import { Input } from '../ui/FormControls';
 import type { ReaderFont } from '../../lib/apiTypes';
 
 const button = 'rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50';
@@ -34,9 +35,9 @@ export function FontLibrary({ fonts, mainTextFontId, translationFontId, onSelect
   });
   return <div className="space-y-4">
     <p className="text-sm text-slate-600">Upload TTF or OTF files up to 3 MB. Add regular and bold faces separately. Choose a font below, then save reader appearance to apply it.</p>
-    <fieldset disabled={pending} className="space-y-3 rounded-lg border border-slate-200 p-4">
-      <label className="block text-sm font-medium text-slate-700">Font label<input value={label} maxLength={100} onChange={e=>setLabel(e.target.value)} placeholder="e.g. Noto Sans Armenian — Regular" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-normal" /></label>
-      <label className="block text-sm font-medium text-slate-700">Font file<input ref={input} type="file" accept=".ttf,.otf" onChange={e=>setFile(e.target.files?.[0]??null)} className="mt-1 block w-full text-sm" /></label>
+    <fieldset disabled={pending} className="min-w-0 space-y-3 rounded-xl bg-slate-50 p-4">
+      <label className="block text-sm font-medium text-slate-700">Font label<Input value={label} maxLength={100} onChange={e=>setLabel(e.target.value)} placeholder="e.g. Noto Sans Armenian — Regular" className="mt-1.5" /></label>
+      <label className="block text-sm font-medium text-slate-700">Font file<Input ref={input} type="file" accept=".ttf,.otf" onChange={e=>setFile(e.target.files?.[0]??null)} className="mt-1.5" /></label>
       <button type="button" className={button} disabled={!file || !label.trim()} onClick={upload}>{pending?'Working…':'Upload font'}</button>
     </fieldset>
     {error?<p role="alert" className="text-sm text-rose-700">{error}</p>:null}
@@ -54,7 +55,7 @@ export function FontLibrary({ fonts, mainTextFontId, translationFontId, onSelect
       {font.archivedAt?<p className="text-xs text-slate-600">Restore this font to select it.</p>:!font.available?<p className="text-xs text-slate-600">Upload this font file again to make it available.</p>:null}
       <div className="flex flex-wrap gap-2">
         <label className="sr-only" htmlFor={`font-label-${font.id}`}>Rename {font.label}</label>
-        <input id={`font-label-${font.id}`} defaultValue={font.label} key={font.label} maxLength={100} disabled={pending} className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm" onKeyDown={e=>{ if(e.key==='Enter') {e.preventDefault();e.currentTarget.blur();} }} onBlur={e=>{const next=e.target.value.trim();if(next && next!==font.label) void run(async()=>{await request(`/admin/reader-fonts/${font.id}`,{method:'PATCH',body:JSON.stringify({label:next})});});}} />
+        <Input id={`font-label-${font.id}`} defaultValue={font.label} key={font.label} maxLength={100} disabled={pending} className="flex-1" onKeyDown={e=>{ if(e.key==='Enter') {e.preventDefault();e.currentTarget.blur();} }} onBlur={e=>{const next=e.target.value.trim();if(next && next!==font.label) void run(async()=>{await request(`/admin/reader-fonts/${font.id}`,{method:'PATCH',body:JSON.stringify({label:next})});});}} />
         <button type="button" disabled={pending || !!font.inUse} title={font.inUse?'Save a replacement font before archiving.':undefined} className={button} onClick={()=>void run(async()=>{await request(`/admin/reader-fonts/${font.id}`,{method:'PATCH',body:JSON.stringify({archived:!font.archivedAt})});setNotice(font.archivedAt?'Font restored.':'Font archived.');})}>{font.archivedAt?'Restore':'Archive'}</button>
       </div>
     </li>)}</ul>

@@ -22,6 +22,9 @@ export type UpdateSettingsInput = Partial<
     | 'libraryPlaySentenceAfterMiss'
     | 'libraryPlaySentenceOnLongPress'
     | 'maxLessonTextCharacters'
+    | 'lessonSplitPunctuation'
+    | 'vocabularyAudioMode'
+    | 'vocabularyVoiceId'
     | 'updatePolicyEnabled'
     | 'latestAndroidBuildNumber'
     | 'minAndroidBuildNumber'
@@ -43,10 +46,17 @@ export const useSettingsMutations = () => {
         method: 'PATCH',
         body: JSON.stringify(data),
       }),
-    onSuccess: (saved) => {
+    onSuccess: (saved, changes) => {
       queryClient.setQueryData<{ settings: AppSettings }>(['settings'], (current) =>
         current && current.settings.updatedAt > saved.settings.updatedAt ? current : saved,
       );
+      if ('vocabularyAudioMode' in changes || 'vocabularyVoiceId' in changes) {
+        void queryClient.invalidateQueries({ queryKey: ['vocabulary-audio-plan'] });
+      }
+      if ('lessonSplitPunctuation' in changes) {
+        // Each workspace includes automatic breaks computed with the current punctuation.
+        void queryClient.invalidateQueries({ queryKey: ['text-workspace'] });
+      }
       return queryClient.invalidateQueries({ queryKey: ['settings'] });
     },
   });

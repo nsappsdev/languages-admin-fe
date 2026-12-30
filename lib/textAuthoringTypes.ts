@@ -50,6 +50,7 @@ export interface TextWorkspaceDetail {
   activeNarrationJobId?: string | null;
   latestNarrationJobId?: string | null;
   sentenceEndOffsets?: number[];
+  automaticSentenceEndOffsets?: number[];
   sentences?: SentenceRecording[];
   sentenceExplanations?: SentenceExplanation[];
   activeVocabularyJobId?: string | null;
