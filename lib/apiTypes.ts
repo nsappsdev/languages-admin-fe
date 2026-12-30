@@ -43,6 +43,7 @@ export interface LearnerProgressSummaryResponse {
 
 export const DEFAULT_LESSON_TEXT_LIMIT = 5000;
 export const MAX_LESSON_TEXT_LIMIT = 20_000;
+export const DEFAULT_LESSON_SPLIT_PUNCTUATION = '.,:;';
 export type ReadingModeId = 'introduction' | 'teaching' | 'deep_learning';
 
 export interface ReadingModeSettings {
@@ -80,6 +81,8 @@ export const TRANSLATION_FONT_OPTIONS = [
 ] as const;
 export type TranslationFontOption = (typeof TRANSLATION_FONT_OPTIONS)[number];
 
+export type VocabularyAudioMode = 'cut' | 'same_voice' | 'selected_voice';
+
 export interface AppSettings {
   mainTextFontId?: string | null;
   translationFontId?: string | null;
@@ -104,6 +107,9 @@ export interface AppSettings {
   libraryPlaySentenceAfterMiss?: boolean;
   libraryPlaySentenceOnLongPress?: boolean;
   maxLessonTextCharacters?: number;
+  lessonSplitPunctuation?: string;
+  vocabularyAudioMode?: VocabularyAudioMode;
+  vocabularyVoiceId?: string | null;
   updatePolicyEnabled: boolean;
   latestAndroidBuildNumber: number;
   minAndroidBuildNumber: number;

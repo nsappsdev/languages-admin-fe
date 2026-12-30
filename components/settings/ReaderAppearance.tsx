@@ -9,7 +9,9 @@ import { useFontPreview } from './useFontPreview';
 import { FontLibrary } from './FontLibrary';
 import { ReaderPreview } from './ReaderPreview';
 
-const input='mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus-visible:outline-brand-600';
+import { Input, Select, primaryButtonClass } from '../ui/FormControls';
+import { SettingsSection } from './SettingsSection';
+
 export function ReaderAppearance({settings}:{settings:AppSettings}) {
   const {request}=useApiClient(); const queries=useQueryClient(); const library=useReaderFonts();
   const [draft,setDraft]=useState(()=>readerAppearance(settings));
@@ -48,18 +50,50 @@ export function ReaderAppearance({settings}:{settings:AppSettings}) {
   const reload=()=>{const appearance=readerAppearance(settings);setDraft(appearance);setBase({updatedAt:settings.updatedAt,appearance});setError('');setNotice('Latest saved appearance loaded.');};
   const fontSelect=(role:'mainText'|'translation')=>{
     const idKey=role==='mainText'?'mainTextFontId':'translationFontId'; const familyKey=role==='mainText'?'mainTextFontFamily':'translationFontFamily';
-    return <label className="block text-sm font-medium text-slate-700">{role==='mainText'?'English':'Armenian'} font
-      <select className={input} value={draft[idKey]??(draft[familyKey]==='System'?'':`legacy:${draft[familyKey]}`)} onChange={e=>selectFont(role,e.target.value||null)}><option value="">System (device default)</option>
+    return <label className="block space-y-1.5 text-sm font-medium text-slate-700"><span className="block">{role==='mainText'?'English':'Armenian'} font</span>
+      <Select value={draft[idKey]??(draft[familyKey]==='System'?'':`legacy:${draft[familyKey]}`)} onChange={e=>selectFont(role,e.target.value||null)}><option value="">System (device default)</option>
         {!draft[idKey]&&draft[familyKey]!=='System'?<option value={`legacy:${draft[familyKey]}`}>Current device font: {draft[familyKey]}</option>:null}
         {fonts.filter(f=>!f.archivedAt&&f.available&&(role==='mainText'?f.supportsEnglish:f.supportsArmenian)).map(f=><option value={f.id} key={f.id}>{f.label} · {f.subfamilyName}</option>)}
-      </select>
+      </Select>
     </label>;
   };
-  const number=(key:keyof AppearanceDraft,label:string,min:number,max:number,step=1)=> <label className="block text-sm font-medium text-slate-700" key={key}>{label}<input className={input} type="number" min={min} max={max} step={step} value={Number.isFinite(draft[key])?String(draft[key]):''} onChange={e=>change(key,e.target.value===''?NaN:Number(e.target.value))} /><span className="mt-1 block text-xs font-normal text-slate-600">{min}–{max}{step===1?'':' · decimals allowed'}</span></label>;
+  const number = (key: keyof AppearanceDraft, label: string, min: number, max: number, step = 1) => {
+    const value = Number(draft[key]);
+    const valid = Number.isFinite(value) && value >= min && value <= max && (step !== 1 || Number.isInteger(value));
+    return (
+      <div key={key} className="flex min-w-0 flex-col">
+        <label htmlFor={key} className="mb-1.5 flex-1 text-sm font-medium text-slate-700">{label}</label>
+        <Input id={key} type="number" min={min} max={max} step={step} aria-invalid={!valid}
+          aria-describedby={`${key}-range`} value={Number.isFinite(value) ? value : ''}
+          onChange={event => change(key, event.target.valueAsNumber)} />
+        <span id={`${key}-range`} className="mt-1 text-xs text-slate-500">
+          {min}–{max}{step === 1 ? '' : ' · decimals allowed'}
+        </span>
+      </div>
+    );
+  };
   const fallback=(family:string)=>family==='System'?'system-ui':family;
-  return <section aria-labelledby="reader-appearance-title" className="space-y-4 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
-    <div><h2 id="reader-appearance-title" className="text-lg font-semibold text-slate-900">Lesson reader appearance</h2><p className="mt-1 text-sm text-slate-600">Global reading defaults for English text and Armenian translations. Vocabulary screens and app controls keep their current styling.</p></div>
-    <div className="flex flex-wrap gap-2" aria-label="Reader appearance sections">{['English','Armenian','Spacing','Fonts'].map(item=><button type="button" key={item} disabled={pending} aria-pressed={tab===item} onClick={()=>setTab(item)} className={`rounded-lg border px-3 py-2 text-sm font-medium ${tab===item?'border-brand-500 bg-brand-50 text-brand-900':'border-slate-300 text-slate-700 hover:bg-slate-50'}`}>{item}</button>)}</div>
+  return (
+    <SettingsSection id="reader-appearance" title="Lesson reader appearance"
+      description="Adjust the English text and Armenian translations learners see when they reopen a lesson."
+      footer={<>
+        <button type="button" disabled={pending || !!validation} onClick={() => void save()} className={primaryButtonClass}>
+          {pending ? 'Saving…' : 'Save reader appearance'}
+        </button>
+        <button type="button" disabled={pending} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+          onClick={reload}>Discard changes</button>
+        <button type="button" disabled={pending} className="px-2 py-2 text-sm font-medium text-brand-600 hover:underline"
+          onClick={() => { setDraft(readerAppearance({})); setNotice('Default appearance loaded. Save to apply it.'); }}>Use defaults</button>
+      </>}
+    >
+      <div className="grid w-fit max-w-full grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 sm:grid-cols-4" role="group" aria-label="Reader appearance sections">
+        {['English', 'Armenian', 'Spacing', 'Fonts'].map(item => (
+          <button type="button" key={item} disabled={pending} aria-pressed={tab === item} onClick={() => setTab(item)}
+            className="rounded-lg px-3 py-2 text-sm font-medium text-slate-600 hover:text-brand-600 aria-pressed:bg-white aria-pressed:text-brand-600 aria-pressed:shadow-sm">
+            {item}
+          </button>
+        ))}
+      </div>
     {library.isError?<p role="alert" className="text-sm text-rose-700">Unable to load the font library. <button type="button" className="underline" onClick={()=>void library.refetch()}>Try again</button></p>:null}
     <div className="grid min-w-0 gap-6 lg:grid-cols-2">
       <fieldset disabled={pending} className="min-w-0 space-y-4">
@@ -76,6 +110,6 @@ export function ReaderAppearance({settings}:{settings:AppSettings}) {
     {validation?<p role="alert" className="text-sm text-rose-700">{validation}</p>:null}
     {error?<p role="alert" className="text-sm text-rose-700">{error}</p>:null}
     {notice?<p role="status" className="text-sm text-emerald-800">{notice}</p>:null}
-    <div className="flex flex-wrap gap-3 border-t border-slate-200 pt-4"><button type="button" disabled={pending||!!validation} onClick={()=>void save()} className="rounded-lg bg-brand-500 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-600 disabled:opacity-50">{pending?'Saving…':'Save reader appearance'}</button><button type="button" disabled={pending} className="rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-700" onClick={reload}>Discard changes</button><button type="button" disabled={pending} className="px-2 py-2 text-sm font-medium text-brand-900 underline" onClick={()=>{setDraft(readerAppearance({}));setNotice('Default appearance loaded. Save to apply it.');}}>Use defaults</button></div>
-  </section>;
+    </SettingsSection>
+  );
 }

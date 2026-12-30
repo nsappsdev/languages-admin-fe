@@ -71,6 +71,7 @@ interface SentenceAudioProps {
   recordings: SentenceRecording[];
   unsavedText?: boolean;
   plannedEnds?: number[];
+  automaticEnds?: number[];
   explanations?: SentenceExplanation[];
   audioDisabled?: boolean;
   onSave: (endOffsets: number[]) => Promise<void>;
@@ -102,13 +103,13 @@ export function SentenceAudioControls(props: SentenceAudioProps) {
   return <SentenceEditor key={JSON.stringify([props.text, props.plannedEnds])} {...props} listRef={keepPosition} />;
 }
 
-function SentenceEditor({ listRef, text, unsavedText, recordings, plannedEnds, explanations, disabled, actionsDisabled, audioDisabled, onSave, onSaveText, textLimit, onSaveExplanation, onGenerate, onRepair, onDirtyChange, onExplanationDirtyChange }: SentenceAudioProps & {
+function SentenceEditor({ listRef, text, unsavedText, recordings, plannedEnds, automaticEnds, explanations, disabled, actionsDisabled, audioDisabled, onSave, onSaveText, textLimit, onSaveExplanation, onGenerate, onRepair, onDirtyChange, onExplanationDirtyChange }: SentenceAudioProps & {
   listRef: React.RefCallback<HTMLOListElement>;
 }) {
   const id = useId();
   const initialEnds = plannedEnds ?? (recordings.length
     ? recordings.map((sentence, index) => index === recordings.length - 1 ? text.length : sentence.charEnd)
-    : sentenceEnds(text));
+    : automaticEnds ?? sentenceEnds(text));
   const [edit, setEdit] = useState<{ index: number; value: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [editedEnds, setEditedEnds] = useState<number[] | null>(null);
@@ -125,6 +126,11 @@ function SentenceEditor({ listRef, text, unsavedText, recordings, plannedEnds, e
     const raw = text.slice(start, end);
     return { text: raw.trim(), charStart: start + raw.length - raw.trimStart().length, charEnd: end - (raw.length - raw.trimEnd().length) };
   });
+  // Saved offsets may include trailing spaces. Only offer a preview for real changes.
+  const differentBreaks = automaticEnds && (automaticEnds.length !== spans.length ||
+    spans.some((span, i) => i < spans.length - 1 && span.charEnd !== automaticEnds[i]));
+  const affectedNotes = dirty && explanations ? explanations.filter(note => !spans.some(span =>
+    span.charStart === note.charStart && span.charEnd === note.charEnd)) : [];
   const changed = edit && spans[edit.index];
   const replacement = edit?.value.trim() ?? '';
   const delta = changed ? replacement.length - changed.text.length : 0;
@@ -158,8 +164,24 @@ function SentenceEditor({ listRef, text, unsavedText, recordings, plannedEnds, e
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div><h3 className="text-base font-semibold text-slate-900">Sentence audio</h3>
         <p className="mt-1 text-sm text-slate-600">Review {spans.length} {spans.length === 1 ? 'sentence' : 'sentences'}. {dirty ? 'Save sentence breaks to check for matching recordings.' : `${spans.length - missing} recorded · ${missing} missing`}</p></div>
-      {dirty ? <button type="button" disabled={locked} onClick={() => { setEditedEnds(null); setSplitAt(null); setSaveError(''); }} className={buttonClass}>Reset sentence breaks</button> : null}
+      {dirty ? <button type="button" disabled={locked} onClick={() => { setEditedEnds(null); setSplitAt(null); setSaveError(''); }} className={buttonClass}>Reset sentence breaks</button>
+        : differentBreaks && automaticEnds ? <button type="button" disabled={locked}
+          onClick={() => { setEditedEnds(automaticEnds); setSplitAt(null); setSaveError(''); }}
+          className={buttonClass}>Preview automatic breaks</button> : null}
     </div>
+    {dirty && <div role="status" className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-950">
+      <p>Unsaved preview · {initialEnds.length} → {spans.length} units. Save the breaks or reset to keep the original units.</p>
+      {affectedNotes.length > 0 && <details className="mt-2">
+        <summary className="cursor-pointer font-medium">{affectedNotes.length} {affectedNotes.length === 1 ? 'explanation belongs' : 'explanations belong'} to changed units. Open to copy before saving.</summary>
+        <p className="my-2">These explanations won’t appear on the new units. Copy any you want to reuse.</p>
+        <div className="max-h-64 space-y-2 overflow-y-auto">
+          {affectedNotes.map(note => <label key={note.sentenceId} className="block break-words">
+            {text.slice(note.charStart, note.charEnd)}
+            <textarea readOnly rows={2} value={note.explanation} className="mt-1 w-full resize-y rounded border border-amber-300 bg-white p-2" />
+          </label>)}
+        </div>
+      </details>}
+    </div>}
     <p className="text-xs text-slate-500">Edit a sentence below and save it before generating audio. To split, place the cursor between words. Use Join next to combine sentences.</p>
     <ol ref={listRef} className="scroll-mt-32 max-h-96 overscroll-contain [overflow-anchor:none] divide-y divide-slate-200 overflow-y-auto rounded-md border border-slate-200">
       {spans.map((span, index) => {
@@ -216,10 +238,11 @@ function SentenceEditor({ listRef, text, unsavedText, recordings, plannedEnds, e
             {' '}Each sentence can have up to {MAX_SENTENCE_CHARACTERS.toLocaleString()} characters.
           </p> : null}
           {recording?.generationError ? <p className="break-words text-sm text-rose-700">{recording.generationError}</p> : null}
-          {recording?.requiresRegeneration ? <p className="text-sm text-amber-800">Check ElevenLabs history before regenerating. A new request may use credits again.</p> : null}
+          {recording?.requiresRegeneration ? <p className="text-sm text-amber-800">Check ElevenLabs history before regenerating.</p> : null}
           {recording?.alignmentIssue ? <p className="text-sm text-amber-800">{recording.alignmentIssue} {recording.repairError ?? 'The recording is saved. Repair timings keeps the same audio.'}</p> : null}
           {recording?.assetId && preview === recording.assetId ? <RecordingPreview key={recording.assetId} assetId={recording.assetId} word={`sentence ${index + 1}`} /> : null}
-          {onSaveExplanation ? <ExplanationEditor index={index} saved={explanations?.find(item => item.sentenceId === `sentence-${index}` && item.charStart === span.charStart && item.charEnd === span.charEnd)}
+          {onSaveExplanation ? <ExplanationEditor index={index} saved={explanations?.find(item =>
+            (dirty || item.sentenceId === `sentence-${index}`) && item.charStart === span.charStart && item.charEnd === span.charEnd)}
             disabled={disabled || dirty || editing} onSave={onSaveExplanation} onDirtyChange={onExplanationDirtyChange} /> : null}
         </li>;
       })}
@@ -230,6 +253,6 @@ function SentenceEditor({ listRef, text, unsavedText, recordings, plannedEnds, e
       className="rounded-md bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{batchLabel}</button>
     </div>
     {!editing && saveError ? <p role="alert" className="text-sm text-rose-700">{saveError}</p> : null}
-    <p className="text-xs text-slate-500">Editing a sentence keeps its neighbors’ recordings. New recordings use the same voice as the rest of this text. Timing repair keeps the audio and may use ElevenLabs alignment credits. Generating or regenerating audio uses speech credits.</p>
+    <p className="text-xs text-slate-500">Editing a sentence keeps its neighbors’ recordings. New recordings use the same voice as the rest of this text. Timing repair keeps the original audio.</p>
   </section>;
 }

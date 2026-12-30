@@ -68,3 +68,21 @@ it('allows cutting an import but never silently chooses a different voice', asyn
   expect(screen.queryByText('Generate preview')).toBeNull();
   expect(await btn('Use this clip')).toBeDisabled();
 });
+it('defaults to the selected voice and requires a fresh preview after changing to the narrator', async () => {
+  mount({ voiceId: 'selected', narrationVoiceId: 'narrator' });
+  await userEvent.click(await btn('ElevenLabs'));
+  const picker = screen.getByRole('combobox', { name: 'Preview voice' });
+  expect(picker).toHaveValue('selected');
+  await userEvent.click(await btn('Generate preview'));
+  expect(await btn('Generate again')).toBeEnabled();
+  expect(mockRequest).toHaveBeenCalledWith(path + '/previews', expect.objectContaining({
+    body: JSON.stringify({ expectedDraftVersion: 7, pronunciation: 'look up', voiceId: 'selected' }),
+  }));
+  await userEvent.selectOptions(picker, 'narrator');
+  expect(await btn('Use this clip')).toBeDisabled();
+  await userEvent.click(await btn('Generate preview'));
+  expect(await btn('Generate again')).toBeEnabled();
+  expect(mockRequest).toHaveBeenCalledWith(path + '/previews', expect.objectContaining({
+    body: JSON.stringify({ expectedDraftVersion: 7, pronunciation: 'look up', voiceId: 'narrator' }),
+  }));
+});

@@ -162,6 +162,7 @@ export function TextAuthoringPanel({ lessonId, textId, textLimit = DEFAULT_LESSO
     <SentenceAudioControls key={textId} text={text}
       unsavedText={textDirty} recordings={textDirty ? [] : workspace.sentences ?? []}
       plannedEnds={textDirty ? undefined : workspace.sentenceEndOffsets}
+      automaticEnds={workspace.automaticSentenceEndOffsets}
       explanations={workspace.sentenceExplanations}
       actionsDisabled={explanationDirty || mutations.saveSentenceExplanation.isPending}
       disabled={textDirty || generating || mutations.saveSentencePlan.isPending || mutations.saveContentRevision.isPending || savingVocabulary || translationsDirty || importDirty || phraseDirty}
