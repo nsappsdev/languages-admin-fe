@@ -96,13 +96,21 @@ function OccurrenceRow({
   isSelecting: boolean;
   onDirtyChange?: (occurrenceId: string, dirty: boolean) => void;
 }) {
-  const existing = occurrence.translations.find((t) => ['hy', 'am'].includes(t.languageCode));
-  const [draft, setDraft] = useState(existing?.translation ?? '');
+  const saved = armenianTranslation(occurrence);
+  const [edit, setEdit] = useState<{ original: string; value: string } | null>(null);
+  const draft = edit?.value ?? saved;
+  const conflict = !!edit && edit.original !== saved && edit.value.trim() !== saved;
+  // A successful save can trim the draft. Keep a different local edit visible
+  // if another administrator saved an unrelated value during a refresh.
+  useEffect(() => {
+    if (edit && edit.original !== saved && edit.value.trim() === saved) setEdit(null);
+  }, [edit, saved]);
   const rowRef = useRef<HTMLDivElement>(null);
   const translationRef = useRef<HTMLInputElement>(null);
-  const missingTranslation = !existing?.translation.trim();
-  const hasChanged = draft !== (existing?.translation ?? '');
+  const missingTranslation = !saved.trim();
+  const hasChanged = draft !== saved;
   const saving = savingEntryId === occurrence.entryId;
+  const canSave = !conflict && draft.trim() !== saved && !!draft.trim() && !!occurrence.entryId && !savingEntryId && !isSelecting;
 
   useEffect(() => {
     onDirtyChange?.(occurrence.id, hasChanged || saving);
@@ -138,12 +146,13 @@ function OccurrenceRow({
           aria-invalid={!draft.trim()}
           type="text"
           value={draft}
-          onChange={(e) => setDraft(e.target.value)}
+          disabled={saving || isSelecting}
+          onChange={event => setEdit(event.target.value === saved ? null : { original: edit?.original ?? saved, value: event.target.value })}
           placeholder="Armenian translation"
           onKeyDown={(event) => {
             if (event.key === 'Enter') {
               event.preventDefault();
-              if (occurrence.entryId && hasChanged && !saving) onSaveTranslation(occurrence.entryId, draft);
+              if (occurrence.entryId && canSave) onSaveTranslation(occurrence.entryId, draft);
             }
           }}
           className="w-full min-w-0 flex-auto rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-base outline-none aria-invalid:border-amber-500 aria-invalid:bg-amber-50 focus:ring-2 focus:ring-brand-400 sm:text-sm"
@@ -152,17 +161,22 @@ function OccurrenceRow({
         {(hasChanged || saving) && <button
           type="button"
           onClick={() => occurrence.entryId && onSaveTranslation(occurrence.entryId, draft)}
-          disabled={!occurrence.entryId || saving || !hasChanged}
+          disabled={!canSave}
           aria-label={`Save translation for ${occurrence.text} at position ${occurrence.ordinal}`}
           className="rounded-md px-2 py-2 text-xs font-semibold text-brand-700 hover:bg-brand-100 disabled:cursor-not-allowed disabled:text-slate-400 disabled:hover:bg-transparent"
         >
           {saving ? 'Saving…' : 'Save'}
         </button>}
-        <button type="button" onClick={() => onRemove(occurrence.id)} disabled={isSelecting}
+        <button type="button" onClick={() => onRemove(occurrence.id)} disabled={isSelecting || !!savingEntryId || hasChanged}
           className="shrink-0 rounded px-2 py-2 text-xs text-rose-700 hover:bg-rose-50 focus-visible:outline-brand-500 disabled:opacity-50"
           title="Remove learning word" aria-label={`Remove occurrence "${occurrence.text}" (position ${occurrence.ordinal})`}>Remove</button>
       </div>
-        {hasChanged ? <span className="text-[11px] text-amber-700">Unsaved translation</span> : missingTranslation ? <span className="text-[11px] text-amber-700">Translation missing</span> : null}
+      {hasChanged && <span className="text-[11px] text-amber-700">
+        {conflict ? `The saved translation changed to “${saved}”. Copy your edits before canceling.`
+          : !draft.trim() ? 'Enter a translation or cancel the edit.' : draft.trim() === saved ? 'Cancel the extra spaces.' : 'Unsaved translation'}
+        {' '}<button type="button" className="underline" disabled={saving} onClick={() => setEdit(null)}>Cancel edit</button>
+      </span>}
+      {!hasChanged && missingTranslation && <span className="text-[11px] text-amber-700">Translation missing</span>}
     </div>
   );
 }
@@ -216,7 +230,7 @@ export function TextVocabularyEditor({
         onClose={saved => { setEditing(null); if (saved) setNotice(`Saved audio for “${editing.text}”.`); }} />}
       {!visibleCount ? <p role="status" className="py-4 text-sm text-slate-600">No learning entries match this filter.</p> : null}
       <div className="max-h-[34rem] overflow-y-auto overscroll-contain [contain:layout_paint] divide-y divide-slate-200">{selectedOccurrences.map((occurrence) => (
-        <div key={`${occurrence.id}:${occurrence.endOccurrenceId ?? ''}:${armenianTranslation(occurrence)}`} hidden={!isVisible(occurrence)}>
+        <div key={`${occurrence.id}:${occurrence.endOccurrenceId ?? ''}`} hidden={!isVisible(occurrence)}>
         <OccurrenceRow
           occurrence={occurrence} audioDisabled={audioDisabled}
           onEditAudio={audioLocation ? () => { setNotice(''); setEditing(occurrence); } : undefined}

@@ -9,6 +9,7 @@ import { ApiError, useApiClient } from '../../../../../hooks/useApiClient';
 import { TextAuthoringPanel } from '../../../../../components/lesson-text/TextAuthoringPanel';
 import type { PublicationIssue } from '../../../../../components/lesson-text/publicationIssues';
 import { TextReadiness } from '../../../../../lib/textAuthoringTypes';
+import { ConfirmDialog } from '../../../../../components/ui/ConfirmDialog';
 import { DeleteLessonButton } from '../../../../../components/lessons/DeleteLessonButton';
 import { TextLimitNotice } from '../../../../../components/lesson-text/TextLimitNotice';
 import { DEFAULT_LESSON_TEXT_LIMIT } from '../../../../../lib/apiTypes';
@@ -18,7 +19,7 @@ const secondary = 'rounded-md border border-slate-200 bg-white px-3 py-1.5 text-
 
 export default function LessonDetailPage() {
   const { lessonId } = useParams<{ lessonId: string }>();
-  const { data, isLoading, error } = useLesson(lessonId);
+  const { data, isLoading, error, refetch } = useLesson(lessonId);
   const { request } = useApiClient();
   const queries = useQueryClient();
   const { updateLesson, createItem } = useLessonMutations();
@@ -28,6 +29,7 @@ export default function LessonDetailPage() {
   const [title, setTitle] = useState<string | null>(null);
   const [description, setDescription] = useState<string | null>(null);
   const [newText, setNewText] = useState('');
+  const [removeId, setRemoveId] = useState<string | null>(null);
   const [openTexts, setOpenTexts] = useState<Record<string, boolean>>({});
   const [adding, setAdding] = useState(false);
   const [busyTexts, setBusyTexts] = useState<Record<string, boolean>>({});
@@ -57,7 +59,8 @@ export default function LessonDetailPage() {
     try { await action(); } catch (failure) { setActionError(failure instanceof Error ? failure.message : 'Unable to save lesson'); }
   };
   if (isLoading) return <p>Loading lesson…</p>;
-  if (error || !lesson) return <p role="alert">Unable to load lesson.</p>;
+  if (!lesson) return <p role="alert">Unable to load lesson.</p>;
+  const removeIndex = lesson.items.findIndex(item => item.id === removeId);
   const saveMetadata = async () => {
     await updateLesson.mutateAsync({ lessonId, data: { title: title ?? lesson.title, description: description ?? lesson.description ?? '' } });
     setTitle(null); setDescription(null);
@@ -98,6 +101,7 @@ export default function LessonDetailPage() {
   const blockers = lesson.items.flatMap((item, index) => (issues[item.id] ?? []).map(issue => ({
     label: `Text ${index + 1} · ${issue.label}`, reveal: () => showIssue(item.id, issue),
   })));
+  if (error) blockers.unshift({ label: 'Lesson refresh failed. Retry loading the lesson', reveal: () => { void refetch(); } });
   const titleLength = (title ?? lesson.title).trim().length;
   if (titleLength < 2 || titleLength > 300) blockers.unshift({ label: 'Use 2–300 characters for the title', reveal: () => showField('lesson-title') });
   if ((description ?? lesson.description ?? '').length > 5000) blockers.push({ label: 'Shorten description to 5,000 characters', reveal: () => showField('lesson-description') });
@@ -125,6 +129,14 @@ export default function LessonDetailPage() {
     {publishing ? <p role="status" className="text-sm text-slate-600">Checking sentence recordings, translations, and vocabulary audio…</p> : null}
     {message ? <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{message}</p> : null}
     {actionError ? <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-700">{actionError}</p> : null}
+    {removeId && removeIndex >= 0 && <ConfirmDialog title={`Remove text ${removeIndex + 1}?`} tone="danger"
+      description={`Removing “${lesson.items[removeIndex].text.slice(0, 80)}${lesson.items[removeIndex].text.length > 80 ? '…' : ''}” also removes its learning words, translations and recordings from this lesson draft.`}
+      confirmLabel="Remove from lesson" isPending={pending} onCancel={() => setRemoveId(null)}
+      onConfirm={() => void run(async () => {
+        try { await updateLesson.mutateAsync({ lessonId, data: { removedItemId: removeId,
+          items: lesson.items.filter(item => item.id !== removeId).map(item => ({ id: item.id })) } }); }
+        finally { setRemoveId(null); }
+      })} />}
     <fieldset disabled={publishing} className="min-w-0 space-y-5">
       <details className="rounded-lg border border-slate-200 bg-white p-4">
         <summary className="cursor-pointer text-sm font-semibold text-slate-700 focus-visible:outline-brand-500">Lesson details <span className="ml-2 font-normal text-slate-600">Edit title and description</span></summary>
@@ -144,7 +156,7 @@ export default function LessonDetailPage() {
             <div className="flex gap-2">
               <button type="button" aria-label={`Move text ${index + 1} up`} disabled={index === 0 || pending} className={secondary} onClick={() => void run(() => reorder(index, -1))}>↑</button>
               <button type="button" aria-label={`Move text ${index + 1} down`} disabled={index === lesson.items.length - 1 || pending} className={secondary} onClick={() => void run(() => reorder(index, 1))}>↓</button>
-              <button type="button" className={secondary} disabled={lesson.items.length === 1 || pending || busyTexts[item.id]} onClick={() => void run(async () => { await updateLesson.mutateAsync({ lessonId, data: { items: lesson.items.filter(i => i.id !== item.id).map(i => ({ id: i.id })) } }); })}>Remove text</button>
+              <button type="button" className={secondary} disabled={lesson.items.length === 1 || pending || busyTexts[item.id]} onClick={() => setRemoveId(item.id)}>Remove text</button>
             </div>
           </div>
           {issue ? <p role="alert" className="text-sm text-rose-700">{issue.message ?? 'Complete the readiness steps below, then publish again.'}</p> : null}

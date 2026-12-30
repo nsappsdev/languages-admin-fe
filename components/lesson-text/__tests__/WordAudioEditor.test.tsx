@@ -86,3 +86,9 @@ it('defaults to the selected voice and requires a fresh preview after changing t
     body: JSON.stringify({ expectedDraftVersion: 7, pronunciation: 'look up', voiceId: 'narrator' }),
   }));
 });
+
+it('distinguishes a retained clip from a new trim of the current sentence', async () => {
+  mount({ edit: { mode: 'retained', assetId: 'saved', sourceAssetId: 'earlier' } });
+  expect(await screen.findByText(/Saved from an earlier sentence recording/)).toBeInTheDocument();
+  expect(await btn('Start 0.1 seconds earlier')).toBeEnabled();
+});

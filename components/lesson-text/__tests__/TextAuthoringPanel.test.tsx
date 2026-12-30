@@ -1,6 +1,6 @@
 import { describe, expect, it, jest, beforeEach } from '@jest/globals';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import React from 'react';
 import { AuthProvider } from '../../providers/AuthProvider';
@@ -16,8 +16,7 @@ function jsonResponse(status: number, body: unknown): Response {
   } as unknown as Response;
 }
 
-function createWrapper() {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function createWrapper(queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   return function Wrapper({ children }: { children: React.ReactNode }) {
     return (
       <AuthProvider>
@@ -30,10 +29,11 @@ function createWrapper() {
 /** A tiny in-memory fake server so refetches after mutations see updated state. */
 function createFakeServer() {
   const state = {
+    version: 1,
     contentRevision: { id: 'rev-1', text: 'Hello world.' } as null | { id: string; text: string },
     narration: null as null | { id: string; assetId: string; provider: string; model: string; voiceId: string; createdAt: string },
     alignmentId: null as string | null,
-    entries: {} as Record<string, { selected: boolean; translations: { languageCode: string; translation: string }[]; clipAssetId: string | null }>,
+    entries: {} as Record<string, { selected: boolean; translations: { languageCode: string; translation: string; usageExample?: string }[]; clipAssetId: string | null }>,
     explanations: {} as Record<string, { explanation: string; showToLearners: boolean }>,
   };
 
@@ -47,7 +47,7 @@ function createFakeServer() {
         text: {
           id: 'item-1',
           lessonId: 'lesson-1',
-          draftVersion: 1,
+          draftVersion: state.version,
           contentRevision: state.contentRevision,
           narration: state.narration,
           alignmentSummary: state.alignmentId ? { id: state.alignmentId, status: 'OK' } : null,
@@ -85,6 +85,7 @@ function createFakeServer() {
       const entry = state.entries[OCCURRENCE_ID];
       return jsonResponse(200, {
         alignmentId: state.alignmentId,
+        draftVersion: state.version,
         status: 'OK',
         sentences: [{ id: 'sentence-0', text: 'Hello world.', charStart: 0, charEnd: 12, occurrenceIds: [0] }],
         occurrences: [
@@ -154,6 +155,15 @@ function createFakeServer() {
   };
 
   return { handle, state, OCCURRENCE_ID };
+}
+
+function withSelection() {
+  const server = createFakeServer();
+  server.state.alignmentId = 'align-1';
+  server.state.entries[server.OCCURRENCE_ID] = {
+    selected: true, translations: [{ languageCode: 'hy', translation: 'բարեւ' }], clipAssetId: 'clip-preserved',
+  };
+  return server;
 }
 
 describe('TextAuthoringPanel', () => {
@@ -245,5 +255,125 @@ describe('TextAuthoringPanel', () => {
     render(<TextAuthoringPanel lessonId="lesson-1" textId="item-1" />, { wrapper: createWrapper() });
     expect(await screen.findByText(/Sentence audio generation is not configured/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Generate all sentences' })).toBeDisabled();
+  });
+
+  it('keeps translations distinct from loading or failed responses after an edit', async () => {
+    const server = withSelection();
+    let finish!: (res: Response) => void;
+    const delayed = new Promise<Response>(resolve => { finish = resolve; });
+    let broken = true;
+    fetchMock.mockImplementation(async (input, init) => {
+      if (String(input).includes('/content-revisions')) server.state.alignmentId = 'align-2';
+      if (broken && String(input).includes('/occurrences?alignmentId=align-2')) return delayed;
+      return server.handle(String(input), init);
+    });
+    const user = userEvent.setup();
+    render(<TextAuthoringPanel lessonId="lesson-1" textId="item-1" />, { wrapper: createWrapper() });
+    expect(await screen.findByRole('textbox', { name: /translation for hello/i })).toHaveValue('բարեւ');
+    await user.type(screen.getByLabelText('Full text'), ' Next.');
+    await user.click(screen.getByRole('button', { name: 'Save text' }));
+    expect(await screen.findByText(/Loading translations and audio/)).toBeInTheDocument();
+    expect(screen.queryByText(/Select words or a phrase/)).toBeNull();
+    await act(async () => finish(jsonResponse(409, { message: 'Text alignment changed' })));
+    const retry = await screen.findByRole('button', { name: 'Retry loading vocabulary' });
+    expect(screen.queryByText(/Select words or a phrase/)).toBeNull();
+    expect(screen.getByText('Export saved CSV')).toBeDisabled();
+    broken = false;
+    await user.click(retry);
+    expect(await screen.findByRole('textbox', { name: /translation for hello/i })).toHaveValue('բարեւ');
+    expect(screen.getByRole('button', { name: 'Play clip for Hello' })).toBeInTheDocument();
+  });
+
+  it('prevents saving stale text with a newer draft version without losing typed changes', async () => {
+    const server = withSelection();
+    fetchMock.mockImplementation((input, init) => server.handle(String(input), init));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const user = userEvent.setup();
+    render(<TextAuthoringPanel lessonId="lesson-1" textId="item-1" />, { wrapper: createWrapper(client) });
+    const text = await screen.findByLabelText('Full text');
+    await user.type(text, ' A.');
+    server.state.version++;
+    server.state.contentRevision = { id: 'rev-2', text: 'Hello world. B.' };
+    await act(async () => { await client.invalidateQueries({ queryKey: ['text-workspace'] }); });
+    expect(await screen.findByText(/This text changed while you were editing/)).toBeInTheDocument();
+    expect(text).toHaveValue('Hello world. A.');
+    const save = screen.getByText('Save text');
+    expect(save).toBeDisabled();
+    await user.click(save);
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/content-revisions'))).toBe(false);
+    await user.click(screen.getByText('Discard text edits'));
+    expect(text).toHaveValue('Hello world. B.');
+  });
+
+  it('shows blocked saves beside the draft and only removes a word after explicit confirmation', async () => {
+    const server = withSelection();
+    const reason = 'This edit would remove “Hello”. Remove it from the learning list first.';
+    fetchMock.mockImplementation(async (input, init) => String(input).includes('/content-revisions')
+      ? jsonResponse(422, { message: reason }) : server.handle(String(input), init));
+    const user = userEvent.setup();
+    render(<TextAuthoringPanel lessonId="lesson-1" textId="item-1" />, { wrapper: createWrapper() });
+    const text = await screen.findByLabelText('Full text');
+    await user.clear(text);
+    await user.type(text, 'World.');
+    await user.click(screen.getByText('Save text'));
+    expect(await screen.findByText(reason)).toBeInTheDocument();
+    expect(text).toHaveValue('World.');
+    await user.click(screen.getByText('Discard text edits'));
+    const remove = screen.getByRole('button', { name: /Remove occurrence/i });
+    await user.click(remove);
+    await user.click(screen.getByText('Cancel'));
+    expect(screen.getByRole('textbox', { name: /translation for hello/i })).toHaveValue('բարեւ');
+    const selection = () => fetchMock.mock.calls.find(([url]) => String(url).endsWith('/selection'));
+    expect(selection()).toBeUndefined();
+    await user.click(remove);
+    await user.click(screen.getByText('Remove entry'));
+    await screen.findByText(/Select words or a phrase/);
+    expect(JSON.parse(String(selection()?.[1]?.body))).toEqual({
+      alignmentId: 'align-1', expectedDraftVersion: 1, changes: [{ occurrenceId: 'occ-1', selected: false }],
+    });
+  });
+
+  it('requires a nonempty Armenian translation and preserves other translations and examples', async () => {
+    const server = withSelection();
+    const other = { languageCode: 'fr', translation: 'Bonjour', usageExample: 'Bonjour !' };
+    server.state.entries['occ-1'].translations.push(other);
+    fetchMock.mockImplementation((input, init) => server.handle(String(input), init));
+    const user = userEvent.setup();
+    render(<TextAuthoringPanel lessonId="lesson-1" textId="item-1" />, { wrapper: createWrapper() });
+    const input = await screen.findByRole('textbox', { name: /translation for hello/i });
+    await user.clear(input);
+    await user.type(input, ' {Enter}');
+    expect(screen.getByText('Save')).toBeDisabled();
+    const patch = () => fetchMock.mock.calls.find(([url]) => String(url).endsWith('/vocabulary/entry-1'));
+    expect(patch()).toBeUndefined();
+    await user.type(input, 'ողջույն');
+    await user.click(screen.getByText('Save'));
+    await waitFor(() => expect(JSON.parse(String(patch()?.[1]?.body))).toEqual({
+      expectedDraftVersion: 1, translations: [{ languageCode: 'hy', translation: 'ողջույն' }, other],
+    }));
+    expect(await screen.findByDisplayValue('ողջույն')).toBeInTheDocument();
+  });
+
+  it('only restores missing entries when confirmed and reloads their translations and clips', async () => {
+    const server = withSelection();
+    server.state.entries['occ-1'].selected = false;
+    fetchMock.mockImplementation(async (input, init) => {
+      if (String(input).endsWith('/vocabulary/restore')) {
+        server.state.entries['occ-1'].selected = true;
+        return jsonResponse(200, { restoredCount: 1 });
+      }
+      return server.handle(String(input), init);
+    });
+    const user = userEvent.setup();
+    render(<TextAuthoringPanel lessonId="lesson-1" textId="item-1" />, { wrapper: createWrapper() });
+    await screen.findByText(/Select words or a phrase/);
+    await user.click(screen.getByText('Restore missing words'));
+    const restore = () => fetchMock.mock.calls.find(([url]) => String(url).endsWith('/vocabulary/restore'));
+    expect(restore()).toBeUndefined();
+    await user.click(screen.getByText('Restore vocabulary'));
+    expect(await screen.findByText(/Restored 1 entry/)).toBeInTheDocument();
+    expect(restore()?.[1]).toMatchObject({ method: 'POST', body: JSON.stringify({ expectedDraftVersion: 1 }) });
+    expect(await screen.findByRole('textbox', { name: /translation for hello/i })).toHaveValue('բարեւ');
+    expect(screen.getByRole('button', { name: 'Play clip for Hello' })).toBeInTheDocument();
   });
 });

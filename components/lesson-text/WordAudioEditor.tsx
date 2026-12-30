@@ -12,7 +12,7 @@ type Info = {
   draftVersion: number; sourceAssetId: string; savedAssetId: string | null; sampleRate: number; minimumLength: number;
   min: number; max: number; original: Cut; word: string; voiceId: string | null; speechUnavailable: string | null;
   narrationVoiceId?: string | null;
-  edit: null | ({ mode: 'trim' } & Cut) | { mode: 'speech'; pronunciation: string; voiceId: string };
+  edit: null | { mode: 'retained'; assetId: string; sourceAssetId: string } | ({ mode: 'trim' } & Cut) | { mode: 'speech'; pronunciation: string; voiceId: string };
 };
 export type AudioLocation = { lessonId: string; textId: string };
 const button = 'rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50';
@@ -163,7 +163,7 @@ function Editor({ info, location, path, saving, setSaving, onClose }: {
       <div className="flex flex-wrap items-center gap-2">
         {info.savedAssetId && listen('Saved clip', saved.url)}
         {listen('Sentence', source.url, { startSample: min, endSample: max })}
-        {info.edit && <span className="text-xs text-slate-600">Saved from {info.edit.mode === 'speech' ? `ElevenLabs · ${info.edit.voiceId}` : 'a custom cut'}</span>}
+        {info.edit && <span className="text-xs text-slate-600">Saved from {info.edit.mode === 'speech' ? `ElevenLabs · ${info.edit.voiceId}` : info.edit.mode === 'retained' ? 'an earlier sentence recording' : 'a custom cut'}</span>}
       </div>
       <div className="flex rounded-lg bg-slate-100 p-1">
         {(['trim','speech'] as const).map(option => <button key={option} type="button" aria-pressed={mode === option}
